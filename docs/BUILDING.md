@@ -13,7 +13,9 @@ build.bat runtime    :: rebuild only the runtime (and the launcher)
 build.bat launcher   :: rebuild only the launcher
 ```
 
-Set `DISC=path\to\game.cue` to use another location for the disc image. The result is in `build\`
+Set `DISC=path\to\game.cue` to use another location for the disc image, `GEN` for the recompiled code's folder
+(default `generated\`), `RECOMP_FLAGS` (e.g. `--no-patches`) and `SEEDS` for the hand-written seeds file (default
+`extra_seeds.txt`). The result is in `build\`
 (`TeamBuddiesLauncher.exe`, `TeamBuddies.exe`, `SDL3.dll`). `build.bat sdl` makes `build\TeamBuddiesSDL.exe`,
 a test build of the Linux code paths (SDL3 platform layer, Vulkan renderer) on Windows; it is not shipped.
 
@@ -28,7 +30,7 @@ and libcrypto only when it updates.
 ./build.sh launcher   # rebuild only the launcher
 ```
 
-`DISC`, `OUT` (default `build-linux/`), `CXX` and `JOBS` can be set. The game links its C++ runtime in and
+`DISC`, `OUT` (default `build-linux/`), `GEN`, `RECOMP_FLAGS`, `SEEDS`, `CXX` and `JOBS` can be set. The game links its C++ runtime in and
 finds `libSDL3.so.0` next to itself, so the build folder runs as it is.
 
 **macOS (Apple Silicon):** Xcode command line tools and `brew install sdl3 molten-vk` (or `SDL3_DIR` = SDL3's
@@ -59,6 +61,10 @@ at the PAL rate (the display mode the game sets picks 314 lines of 2168 cycles, 
 SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-pal OUT=$PWD/build-macos-pal \
     DISC="path/to/Team Buddies (Europe) (En,Es,It).cue" ./build_mac.sh
 ```
+
+The same with `./build.sh` (`OUT=$PWD/build-linux-pal`) on Linux, and on Windows `set SEEDS=extra_seeds_pal.txt`,
+`set GEN=generated-pal` and `set DISC=...` before `build.bat` (its output always goes to `build\`, so a USA build
+and a European one take turns there).
 
 `extra_seeds_pal.txt` holds the code the recompiler misses on that disc, like `extra_seeds.txt` for the USA one.
 `RECOMP_FLAGS=--no-patches` recompiles a disc plain, without any patch table (also a build of the game that has

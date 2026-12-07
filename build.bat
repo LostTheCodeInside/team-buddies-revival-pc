@@ -6,10 +6,14 @@ rem                        only: such a build may differ from the other platform
 rem   build.bat runtime    rebuild only the runtime (reuses the recompiled game code)
 rem   build.bat sdl        test build: the SDL3 platform layer and SDL GPU (Vulkan) renderer that Linux runs,
 rem                        as build\TeamBuddiesSDL.exe (not shipped; needs the recompiled game code)
-rem The disc image is looked up next to this folder ("..\Team Buddies.cue") unless DISC is set.
+rem The disc image is looked up next to this folder ("..\Team Buddies.cue") unless DISC is set. GEN (the recompiled
+rem code's folder, default generated), RECOMP_FLAGS (e.g. --no-patches) and SEEDS (the hand-written seeds file,
+rem default extra_seeds.txt) can be set too; the build output always goes to build\ (the European disc: docs/BUILDING.md).
 setlocal enabledelayedexpansion
 set ROOT=%~dp0
 if "%DISC%"=="" set "DISC=%ROOT%..\Team Buddies.cue"
+if "%GEN%"=="" set "GEN=%ROOT%generated"
+if "%SEEDS%"=="" set "SEEDS=%ROOT%extra_seeds.txt"
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VSDIR=%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools"
@@ -21,9 +25,9 @@ where cl >nul 2>nul || (echo cl.exe not found & exit /b 1)
 if not exist "%ROOT%build" mkdir "%ROOT%build"
 if not exist "%ROOT%build\obj" mkdir "%ROOT%build\obj"
 if not exist "%ROOT%build\gen" mkdir "%ROOT%build\gen"
-if not exist "%ROOT%generated" mkdir "%ROOT%generated"
+if not exist "%GEN%" mkdir "%GEN%"
 
-set CFLAGS=/nologo /std:c++17 /EHsc /O2 /Z7 /bigobj /utf-8 /W3 /wd4100 /wd4244 /wd4267 /wd4996 /DNDEBUG /I"%ROOT%runtime" /I"%ROOT%generated"
+set CFLAGS=/nologo /std:c++17 /EHsc /O2 /Z7 /bigobj /utf-8 /W3 /wd4100 /wd4244 /wd4267 /wd4996 /DNDEBUG /I"%ROOT%runtime" /I"%GEN%"
 
 if /i "%1"=="runtime" goto runtime
 if /i "%1"=="launcher" goto launcher
@@ -33,16 +37,16 @@ echo === building recompiler
 cl %CFLAGS% "%ROOT%recomp\recomp.cpp" /Fo"%ROOT%build\obj\\" /Fe"%ROOT%build\recomp.exe" || exit /b 1
 
 echo === recompiling game code from "%DISC%"
-del /q "%ROOT%generated\*.cpp" 2>nul
-set SEEDS=
-if exist "%ROOT%extra_seeds.txt" set SEEDS=!SEEDS! "%ROOT%extra_seeds.txt"
-if exist "%ROOT%build\misses.txt" if /i "%1"=="misses" set SEEDS=!SEEDS! "%ROOT%build\misses.txt"
+del /q "%GEN%\*.cpp" 2>nul
+set SEEDARGS=
+if exist "%SEEDS%" set SEEDARGS=!SEEDARGS! "%SEEDS%"
+if exist "%ROOT%build\misses.txt" if /i "%1"=="misses" set SEEDARGS=!SEEDARGS! "%ROOT%build\misses.txt"
 if exist "%ROOT%build\misses.txt" if /i not "%1"=="misses" echo note: build\misses.txt left out, "build.bat misses" adds it
-"%ROOT%build\recomp.exe" "%DISC%" "%ROOT%generated" !SEEDS! || exit /b 1
+"%ROOT%build\recomp.exe" %RECOMP_FLAGS% "%DISC%" "%GEN%" !SEEDARGS! || exit /b 1
 
 echo === compiling recompiled code (this takes a while)
 del /q "%ROOT%build\gen\*.obj" 2>nul
-cl %CFLAGS% /MP /c "%ROOT%generated\*.cpp" /Fo"%ROOT%build\gen\\" || exit /b 1
+cl %CFLAGS% /MP /c "%GEN%\*.cpp" /Fo"%ROOT%build\gen\\" || exit /b 1
 
 :runtime
 call :shaders || exit /b 1
