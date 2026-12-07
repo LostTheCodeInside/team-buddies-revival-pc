@@ -1,0 +1,59 @@
+{
+  "about": "Boundaries between the repository's parts, checked by tools/check_arch.py (tools/check.sh full). Each rule says why in 'why'. 'baseline' lists the known exceptions: it may only shrink.",
+  "rules": [
+    {
+      "id": "server-alone",
+      "why": "tbmatch builds on its own (g++ tbmatch.cpp) on the server machine; the runtime shares only the protocol header with it",
+      "kind": "includes",
+      "sources": ["server/*"],
+      "allowed": ["server/"]
+    },
+    {
+      "id": "recomp-alone",
+      "why": "the recompiler is one program built from recomp/ alone, before any runtime exists",
+      "kind": "includes",
+      "sources": ["recomp/*"],
+      "allowed": ["recomp/"]
+    },
+    {
+      "id": "launcher-runtime",
+      "why": "the launcher links only these runtime sources (build.sh, build_mac.sh, build.bat): settings.h says 'no other runtime dependencies'",
+      "kind": "includes",
+      "sources": ["launcher/*", "launcher/linux/*", "runtime/settings.*", "runtime/keys.h", "runtime/files.h",
+                  "runtime/platform_compat.h", "runtime/sdl/app_icon.*"],
+      "search": ["runtime", "launcher", "third_party/stb", "third_party/SDL3/include"],
+      "allowed": ["launcher/", "third_party/stb/", "third_party/SDL3/", "runtime/settings.h", "runtime/keys.h",
+                  "runtime/files.h", "runtime/platform_compat.h", "runtime/sdl/app_icon.h", "runtime/sdl/app_icon.inc"]
+    },
+    {
+      "id": "windows-headers",
+      "why": "Linux and macOS compile every runtime and launcher file but the Windows-only ones (the exclusion list of build.sh, build_mac.sh and build.bat sdl); elsewhere Windows headers sit behind _WIN32 or _MSC_VER",
+      "kind": "guarded_headers",
+      "sources": ["runtime/*", "runtime/sdl/*", "launcher/*", "launcher/linux/*", "server/*", "recomp/*"],
+      "exempt": ["runtime/platform.cpp", "runtime/gpu_d3d11.cpp", "runtime/icon_atlas.cpp", "runtime/netplay_ui.cpp",
+                 "runtime/platform_d3d.h", "launcher/main_win.cpp", "launcher/ui_d2d.cpp", "launcher/update.cpp"],
+      "guards": ["_WIN32", "_MSC_VER"],
+      "headers": ["windows.h", "winsock2.h", "ws2tcpip.h", "commdlg.h", "bcrypt.h", "xaudio2.h", "winhttp.h",
+                  "wincrypt.h", "wincodec.h", "timeapi.h", "shellapi.h", "psapi.h", "objbase.h", "mmdeviceapi.h",
+                  "iphlpapi.h", "intrin.h", "gdiplus.h", "dxgi1_4.h", "dxgi1_6.h", "dwrite.h", "dwmapi.h", "dbghelp.h",
+                  "d3dcompiler.h", "d3d11.h", "d2d1.h"]
+    },
+    {
+      "id": "game-addresses",
+      "why": "the runtime names the USA build's addresses and ra() (runtime/region.h) gives the European build's; a bare literal points at other data on that build. Below 0x80010000 are the kernel and the port's own scratch RAM",
+      "kind": "addresses",
+      "requires": "runtime/region.h",
+      "sources": ["runtime/*.cpp", "runtime/sdl/*.cpp"],
+      "exempt": ["runtime/bios.cpp"],
+      "low": "80010000",
+      "high": "80200000"
+    }
+  ],
+  "baseline": {
+    "game-addresses": [
+      "runtime/sched.cpp: 0x8001020C",
+      "runtime/sched.cpp: 0x80010214",
+      "runtime/sched.cpp: 0x8001021C"
+    ]
+  }
+}

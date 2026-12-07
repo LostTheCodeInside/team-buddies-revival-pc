@@ -4,7 +4,8 @@
 #                         made from the HLSL at hand (the pre-commit hook)
 #   tools/check.sh full   fast, then every C++ source the Linux and macOS builds compile (recompiler, server, runtime
 #                         for the USA and the European build, launcher), syntax only and with warnings as errors
-#                         (the pre-push hook and CI)
+#                         (the pre-push hook and CI), and the boundaries of tools/arch_policy.json (tools/check_arch.py,
+#                         with its tests)
 # fast looks at the staged files in a commit (CHECK_FILES=staged, the hook's default) or at every tracked file
 # (CHECK_FILES=all, the default otherwise). CXX (default c++) and JOBS can be set. The four Windows-only runtime files
 # are left out, as in build.sh: CI compiles them on Windows.
@@ -118,6 +119,11 @@ check "runtime, European build" "-Ithird_party/SDL3/include -Iruntime -I$TMP/pal
 
 check launcher "-Ithird_party/SDL3/include -Ilauncher -Iruntime -Ithird_party/stb -DTB_FONT_DIR=\"fonts\" -DTB_CHANGELOG=\"CHANGELOG.md\"" \
     launcher/app.cpp launcher/ui.cpp launcher/update_common.cpp launcher/linux/*.cpp runtime/settings.cpp runtime/sdl/app_icon.cpp
+
+echo "=== architecture boundaries (tools/arch_policy.json)"
+"$PYTHON" -B -m unittest discover -s tools/tests -q 2>&1 | tail -n 1 | grep -qx OK \
+    || { "$PYTHON" -B -m unittest discover -s tools/tests; fail "tools/tests"; }
+"$PYTHON" -B tools/check_arch.py || fail "architecture boundaries"
 
 [ "$FAILED" = 0 ] && echo "=== full: ok" || echo "=== full: FAILED"
 exit "$FAILED"
