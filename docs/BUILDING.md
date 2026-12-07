@@ -70,9 +70,11 @@ and a European one take turns there).
 `RECOMP_FLAGS=--no-patches` recompiles a disc plain, without any patch table (also a build of the game that has
 none). Both `region_pal.inc` files are made by `python tools/region_pal.py <USA .cue> generated/ <European .cue>
 generated-pal/`: the two builds share their source, so it pairs their functions and carries every address over;
-the few it cannot pair are checked by hand (`recomp --dis`) in its OVERRIDES. The extra maps stay off on the
-European build (its BUDDIES.DAT numbers its entries differently). A European build cannot play online with a USA
-one (other code, other RAM), and the matchmaking server keeps them apart by build.
+the few it cannot pair are checked by hand (`recomp --dis`) in its OVERRIDES. The extra maps are built from the
+European archive too (`cdrom.cpp` knows each disc's layout: the level block starts at entry 213 on the USA disc and
+513 on the European one, the same bytes), but keep Quarry's loading picture: the European disc draws its own
+pictures at 640 x 512, not the 640 x 480 ones the extra maps' letters are cut from. A European build cannot play
+online with a USA one (other code, other RAM), and the matchmaking server keeps them apart by build.
 
 **Shaders:** `runtime/shaders/*.hlsl` are the one source of both renderers. After editing them run
 `python tools/build_shaders.py`: it writes the HLSL includes that Direct3D 11 compiles at start and the

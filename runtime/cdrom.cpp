@@ -204,7 +204,8 @@ bool cd_find_file(const char* name, u32& lba, u32& size) {
     return false;
 }
 
-// BUDDIES.DAT's index ("BD\xff\x02", then u32 start sector and u32 size per entry): its first 6 sectors
+// BUDDIES.DAT's index ("BD", u16 entries: 767 on the USA disc, 1269 on the European one; then u32 start sector and
+// u32 size per entry): its first 6 sectors
 // size (if given): BUDDIES.DAT's size in bytes
 static bool dat_index(const char* tag, u32& dat, std::vector<u8>& index, u32* size = nullptr) {
     u32 dat_size;
@@ -215,13 +216,24 @@ static bool dat_index(const char* tag, u32& dat, std::vector<u8>& index, u32* si
         if (!read_disc_sector(dat + s, raw)) { plog("cd: %s: BUDDIES.DAT index unreadable\n", tag); return false; }
         memcpy(&index[s * 2048], raw + 24, 2048);
     }
-    if (memcmp(index.data(), "BD\xff\x02", 4) != 0) { plog("cd: %s: BUDDIES.DAT index not found\n", tag); return false; }
+    if (index[0] != 'B' || index[1] != 'D') { plog("cd: %s: BUDDIES.DAT index not found\n", tag); return false; }
     if (index[4] != 6 || index[5] || index[6] || index[7]) { plog("cd: %s: BUDDIES.DAT index is not 6 sectors\n", tag); return false; }
     if (size) *size = dat_size;
     return true;
 }
 
 #include "fourfords.inc"
+
+// The archive's layout by build of the game. The level BINDs are one block (Quarry's at + EXTRA_AS, The Running
+// Lamb's, whose rocks and pines the extra maps import, 38 after it): from entry 213 on the USA disc, 513 on the
+// European one, the same bytes. The loading pictures the extra maps' own pictures take their letters from are the
+// USA disc's 640 x 480 ones; the European disc draws its own at 640 x 512 (0: none, Quarry's picture stays).
+struct DatLayout { u32 levels, pic_quarry, pic_flog, pic_doggie; };
+static const DatLayout& dat_layout() {
+    static const DatLayout usa = {213, 367, 375, 380}, pal = {513, 0, 0, 0};
+    return strcmp(game_region(), "Europe") == 0 ? pal : usa;
+}
+static const u32 USA_LEVELS = 213, LEVEL_BLOCK = 48;   // level_gen's designs name the USA disc's entries
 
 // BUDDIES.DAT entry n from the disc as it is (the level files of TB_LEVEL_FILE left out), for level_gen
 static u32 s_dat, s_dat_size;   // BUDDIES.DAT's first sector and size: no entry reaches past its end
@@ -240,19 +252,21 @@ static bool dat_entry(u32 n, std::vector<u8>& out) {
     return true;
 }
 
+// a design's entry (the USA disc's numbering) on this disc
+static bool dat_entry_of_design(u32 n, std::vector<u8>& out) {
+    return dat_entry(n >= USA_LEVELS && n < USA_LEVELS + LEVEL_BLOCK ? n - USA_LEVELS + dat_layout().levels : n, out);
+}
+
 static void cd_extra_level() {
-    if (strcmp(game_region(), "USA") != 0) {   // the entries below are the USA archive's (the European one has 1269)
-        plog("cd: the extra maps are made from the USA disc's archive only: BATTLE SELECT has the game's maps\n");
-        return;
-    }
     if (!dat_index("Four Fords", s_dat, s_dat_index, &s_dat_size)) return;
     auto word = [&](u32 off) { u32 v; memcpy(&v, &s_dat_index[off], 4); return v; };
-    const u32 e = 213 + EXTRA_AS, start = word(4 + 8 * e), size = word(8 + 8 * e), next = word(4 + 8 * (e + 1));
+    const u32 e = dat_layout().levels + EXTRA_AS, start = word(4 + 8 * e), size = word(8 + 8 * e), next = word(4 + 8 * (e + 1));
+    const std::string quarry_entry = std::to_string(e), lamb_entry = std::to_string(e - EXTRA_AS + 38);
     u64 all = 1469598103934665603ull;
     for (u32 m = 0; m < EXTRAS; m++) {   // Four Fords first: the 48th map only with it
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<u8> data;
-        std::string err, from = "entries 219 and 251";
+        std::string err, from = "entries " + quarry_entry + " and " + lamb_entry;
         if (const char* env = m ? nullptr : getenv("TB_EXTRA_LEVEL"); env && *env) {
             from = std::string(env).substr(0, std::string(env).find(','));
             std::ifstream f(from, std::ios::binary);
@@ -261,15 +275,15 @@ static void cd_extra_level() {
         } else {
             try {   // a damaged disc image: no extra map, never a crash at start
                 std::vector<u8> donor;
-                if (!dat_entry(e, donor)) err = "no entry 219";
-                else level_gen(m ? k_map48_design : k_fourfords_design, donor, dat_entry, data, err);
+                if (!dat_entry(e, donor)) err = "no entry " + quarry_entry;
+                else level_gen(m ? k_map48_design : k_fourfords_design, donor, dat_entry_of_design, data, err);
             } catch (const std::exception& x) {
                 err = std::string("disc data: ") + x.what();
                 data.clear();
             }
         }
         if (err.empty() && (next <= start || data.empty() || data.size() > size || size > (u64)(next - start) * 2048))
-            err = std::to_string(data.size()) + " bytes, entry 219 holds 1.." + std::to_string(size);
+            err = std::to_string(data.size()) + " bytes, entry " + quarry_entry + " holds 1.." + std::to_string(size);
         if (!err.empty()) {
             if (m) plog("cd: the 48th map not built (%s): BATTLE SELECT has 47 maps\n", err.c_str());
             else plog("cd: Four Fords not built (%s): BATTLE SELECT has the game's 46 maps\n", err.c_str());
@@ -321,7 +335,10 @@ const u16* extra_loading(int x, int y, int w, int h, const u16* data) {
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<u8> quarry, flog, doggie;
         std::string err;
-        if (!dat_entry(367, quarry) || !dat_entry(375, flog) || !dat_entry(380, doggie)) err = "entries 367, 375, 380 unreadable";
+        const DatLayout& L = dat_layout();
+        if (!L.pic_quarry) err = "this disc's loading pictures are not the ones the letters come from";
+        else if (!dat_entry(L.pic_quarry, quarry) || !dat_entry(L.pic_flog, flog) || !dat_entry(L.pic_doggie, doggie))
+            err = "entries " + std::to_string(L.pic_quarry) + ", " + std::to_string(L.pic_flog) + ", " + std::to_string(L.pic_doggie) + " unreadable";
         else if (m ? level_loading(s_extra_data[m], quarry, flog, doggie, k_map48_name, &k_map48_view, s_pic[m], err)
                    : level_loading(s_extra_data[m], quarry, flog, doggie, k_fourfords_name, &k_fourfords_view, s_pic[m], err)) {
             std::vector<u16> q((size_t)640 * 480);
