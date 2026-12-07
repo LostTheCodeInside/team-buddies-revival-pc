@@ -299,6 +299,7 @@ void launcher_link_start(int argc, char** argv);
 bool launcher_background();
 void launcher_link_tick();            // every frame, game thread
 void launcher_link_input();           // every frame, before netplay_sync: the host's next battle in its own input
+void launcher_link_bye(const char* why); // a session ended: why, for the launcher to say when it shows again
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
                                       // pacing, not counted); shot: saved as a screenshot (test harness)
 void platform_loading_sound(const s16* stereo, int frames); // fast loading: never through audible sound
@@ -411,6 +412,7 @@ int cd_editor_data(const std::string& dir);     // --editor-data: the disc's fil
 void netplay_set_battle(const BattleSetup& b); // this machine's choice for a room it hosts (before START)
 BattleSetup netplay_battle();                  // the session's
 BattleSetup netplay_battle_pick();             // this machine's choice (the solo room's battle, the host's next one)
+BattleSetup netplay_room_battle();             // a client in a waiting room: the host's choice so far
 bool netplay_active();
 // the ping chip (display only): this machine's round trip to each other player of the session, in ms (-1 not
 // known: no answer yet, or an older build), renewed about once a second. via: 0 direct, 1 through the host,

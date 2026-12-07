@@ -34,6 +34,7 @@ struct RoomView {
     bool host = false, quick = false, can_start = false, playing = false, solo = false; // solo: a battle against the computer
     bool battle = false, between = false; // in a battle (the game's window up); back at BATTLE SELECT after one
     int players = 0;                       // the session's players (the waiting room's count before it)
+    int pick[5] = {};                      // the host's battle so far: on, type, map, limit, toys
     int count = 0, me = 0, slots = 6, percent = 0;
     int slot[6] = {}, ping[6] = {-1, -1, -1, -1, -1, -1}; // LobbySlot: 0 empty, 1 joining, 2 in, 3 ready; ms
     std::string code, error;
@@ -54,3 +55,4 @@ int room_link_open();                 // a local port for the game's --control; 
 bool room_link_poll(RoomView& v);     // the newest state line, if any came (true)
 void room_link_send(const char* cmd); // "start", "leave", "emote N"
 void room_link_close();
+std::string room_bye();               // why the game's session ended, as it said ("": it did not)

@@ -6,6 +6,7 @@
 - Online page in the launcher: open rooms, Quick Match, new rooms and room codes, with the mouse and keyboard.
 - Online: the host picks the battle (type, map, limit, toys) in the launcher's waiting room; the game opens straight in it.
 - Online from the launcher: after a battle the launcher comes back with the room, and the host starts the next battle from there.
+- Online from the launcher: every player sees the host's battle while the host picks it, and the launcher says why a session ended.
 - One launcher for the USA and the European disc: it starts the game of the disc you pick.
 - European disc (SCES-02986): pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
 - Online nicknames: type yours on the launcher's Online page; every player of a room sees everyone's name and ping.

@@ -101,7 +101,8 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 // 22: the disc's levels and the custom levels (.tbmap) are in the disc check (the online fingerprint), and the host
 //     sends its custom level to the players that lack it (Lobby.pack, Ready.pack, P_PACKNEED / P_PACK)
 // 23: the drive reads plain data sectors 8 times as fast, so loads end on other frames (cdrom.cpp)
-const u16 PROTO = 23; // 4: the frames of a load take no input (netplay_sync);
+// 24: the waiting room's Lobby carries the host's battle so far (Lobby.battle), for the other players' launchers
+const u16 PROTO = 24; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
                       // 8: 5 or 6 players: more land on Chocks Wahay! (six.cpp: six_more_land)
@@ -157,8 +158,10 @@ struct Need { Hdr h; u8 bits[CHUNKS / 8]; };
 struct Ready { Hdr h; u8 delay, direct; u16 rtt_host; u16 rtt[MAX_PLAYERS]; u16 rev; u64 pack; };
 struct LobbyEntry { u32 id; NetAddr pub, lan; };
 // p[0] is the host; name[k]: player k's nickname, as in its HELLO
+// battle: the battle the host has picked in the launcher so far (as Start.battle), for the others' launchers
 // pack: the custom level the host starts with (its .tbmap's hash, cdrom.cpp), 0 none; pack_bytes: its file's size
-struct Lobby { Hdr h; u8 you, count; LobbyEntry p[MAX_PLAYERS]; u16 rev; char name[MAX_PLAYERS][NAME_BYTES]; u64 pack; u32 pack_bytes; };
+struct Lobby { Hdr h; u8 you, count; LobbyEntry p[MAX_PLAYERS]; u16 rev; char name[MAX_PLAYERS][NAME_BYTES]; u64 pack; u32 pack_bytes;
+             u8 battle[5]; };
 // a client asks for the chunks of the host's custom level it lacks: first, and bit i = chunk first + i
 struct PackNeed { Hdr h; u64 pack; u32 first; u8 bits[32]; };
 struct PackChunk { Hdr h; u64 pack; u32 index; u16 len; u8 data[CHUNK]; };
@@ -311,7 +314,9 @@ bool s_party_over = false;      // the session ended in BATTLE SELECT or TEAM SE
 // --exit-after-session (the launcher's ONLINE page starts the game so): leaving the waiting room or the session closes
 // the game instead of restarting it offline, and the launcher shows again
 static bool s_exit_after = false;
-static BattleSetup s_battle_pick; // the host's choice from the launcher, for START
+static BattleSetup s_battle_pick; // the host's choice from the launcher, for START (s_pick_mtx: game and lobby thread)
+static BattleSetup s_room_battle; // a client: the host's choice as its Lobby said (s_pick_mtx)
+static std::mutex s_pick_mtx;
 static BattleSetup s_battle;      // the session's
 static u64 s_session_pack;        // the session's custom level (Start.pack), 0 none
 static std::vector<u8> s_rx_pack; // a client: that level's file as it came from the host (empty: it had it)
@@ -1277,6 +1282,9 @@ bool host_session(int port, int forced_delay, u64 disc) {
                 lb.p[k].lan = cl[k].lan;
                 memcpy(lb.name[k], cl[k].name, NAME_BYTES);
             }
+            const BattleSetup b = netplay_battle_pick();
+            const u8 bp[5] = {b.on, b.type, b.map, b.limit, b.toys};
+            memcpy(lb.battle, bp, sizeof bp);
             for (int k = 1; k < count; k++) { lb.you = (u8)k; send_to(lb, cl[k].addr); }
             names_publish(lb.name, count);
         }
@@ -1356,7 +1364,7 @@ bool host_session(int port, int forced_delay, u64 disc) {
     s_start_pkt.multitap = s_players >= 3;
     s_start_pkt.rev = rev;
     s_start_pkt.ref = s_ref_want;
-    s_battle = s_battle_pick;
+    s_battle = netplay_battle_pick();
     s_session_pack = pack;
     s_start_pkt.pack = pack;
     if (pack) s_battle.map = (u8)cd_session_pack_file(); // the session's BATTLE SELECT has that level alone, there
@@ -1678,6 +1686,10 @@ bool join_session(const std::string& target, int forced_delay, u64 disc) {
                 if (lb.count < 1 || lb.count > MAX_PLAYERS || lb.you < 1 || lb.you >= lb.count) continue;
                 if (lobby_rev && (s16)(u16)(lb.rev - lobby_rev) < 0) continue; // overtaken by a newer one on the way
                 lobby_rev = lb.rev;
+                {
+                    std::lock_guard<std::mutex> lk(s_pick_mtx);
+                    s_room_battle = BattleSetup{(u8)(lb.battle[0] != 0), lb.battle[1], lb.battle[2], lb.battle[3], lb.battle[4]};
+                }
                 if (lb.you != me) plog("netplay: you are player %d now\n", lb.you + 1);
                 me = lb.you;
                 count = lb.count;
@@ -2085,6 +2097,7 @@ void keep_ghosts() {
 // why = shown here; peer_why = what the other players are told (nullptr: they already know)
 void end_session(const char* why, const char* peer_why, u8 kind = BYE_LEFT) {
     plog("netplay: session ended: %s\n", why);
+    launcher_link_bye(why); // the launcher says it when it shows again
     if (peer_why) send_bye(peer_why, kind);
     else if (s_ref.on && s_active) ref_bye();   // no one left to tell but the server: it frees the room at once
     // in the party's screens nothing would go on offline: this machine leaves too, as a player who left (the game
@@ -2939,9 +2952,10 @@ LobbyInfo netplay_lobby() {
 }
 
 void netplay_lobby_start() { s_start_req = true; }
-void netplay_set_battle(const BattleSetup& b) { s_battle_pick = b; }
-BattleSetup netplay_battle_pick() { return s_battle_pick; }
+void netplay_set_battle(const BattleSetup& b) { std::lock_guard<std::mutex> lk(s_pick_mtx); s_battle_pick = b; }
 BattleSetup netplay_battle() { return s_active ? s_battle : BattleSetup{}; }
+BattleSetup netplay_battle_pick() { std::lock_guard<std::mutex> lk(s_pick_mtx); return s_battle_pick; }
+BattleSetup netplay_room_battle() { std::lock_guard<std::mutex> lk(s_pick_mtx); return s_room_battle; }
 
 bool netplay_emote(int what) {
     if (what < 1 || what > EMOTE_COUNT || !(s_active || s_worker.joinable())) return false;

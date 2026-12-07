@@ -350,6 +350,10 @@ void app_disc_chosen(const std::wstring& picked) {
 static void start(const std::vector<std::string>& args, bool hide = true);
 static void play() { start({}); }
 static void room_ended();
+// the ONLINE page's game in the background (page_room): its waiting room as it sent it last
+static bool s_room;
+static RoomView s_rv;
+static std::string s_pick_sent;  // the "battle ..." line the game has, as far as the launcher knows
 
 // the game for the disc at hand (an unknown disc: the first one's, which says what it needs)
 static std::wstring game_name() {
@@ -393,6 +397,8 @@ static bool s_solo_again;   // the solo room's battle ended (not left): its room
 static void solo_go();
 static void game_exited(int code) {
     s_game = false;
+    std::string bye; // an online session from here: why it ended, as the game said
+    if (s_room) { room_link_poll(s_rv); bye = room_bye(); }
     room_ended();
     if (s_solo_again && code == 0) { // the room's game runs unseen: the launcher shows the room again
         s_solo_again = false;
@@ -406,6 +412,11 @@ static void game_exited(int code) {
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     refresh_all();
     plat::game_ended();
+    if (code == 0 && !bye.empty()) {
+        std::wstring w = plat::from_utf8(bye);
+        if (!w.empty()) w[0] = (wchar_t)towupper(w[0]);
+        snack(L"The online session ended: " + w + L".");
+    }
     if (code != 0) {
         wchar_t msg[200];
         swprintf(msg, 200, L"The game quit with an error (code %u). teambuddies.log has the details.", (unsigned)code);
@@ -1566,9 +1577,6 @@ static void online_tick() {
 
 // the waiting room of the game started in the background: the game sends its state (launcher_link.cpp), the page
 // draws it and sends START and LEAVE back; the launcher hides once the match begins and shows when the game ends
-static bool s_room;
-static RoomView s_rv;
-static std::string s_pick_sent;  // the "battle ..." line the game has, as far as the launcher knows
 
 static void room_ended() {
     if (!s_room) return;
@@ -1838,9 +1846,17 @@ static void page_battle(Rc r, const RoomView& v) {
     using namespace ui;
     text(L"BATTLE", {r.x, r.y, 200, 18}, F_LABEL_SMALL, col::tertiary);
     const BattleCatalog& c = room_battles();
-    if (!(v.between ? v.me == 0 : v.host)) {
-        text(L"The host picks the battle. The game opens straight in it once the host starts.", {r.x, r.y + 26, r.w, 40},
-             F_BODY_SMALL, col::on_surface_variant);
+    if (!(v.between ? v.me == 0 : v.host)) { // the host's choice so far, as its game told the others'
+        std::wstring what = L"The host picks the battle. The game opens straight in it once the host starts.";
+        if (v.pick[0] && v.pick[1] >= 0 && v.pick[1] < 4) {
+            what = std::wstring(kBattleTypes[v.pick[1]]) + L"  \u00B7  " + map_name(v.pick[2]);
+            if (c.have && v.pick[3] >= 0 && v.pick[3] < 5) what += L"  \u00B7  " + plat::from_utf8(c.limits[v.pick[3]]);
+            if (c.have && v.pick[4] >= 0 && v.pick[4] < 25) what += L"  \u00B7  " + plat::from_utf8(c.toys[v.pick[4]]);
+            text(what, {r.x, r.y + 26, r.w, 26}, F_TITLE, col::on_surface);
+            text(L"The host's choice so far.", {r.x, r.y + 56, r.w, 20}, F_BODY_SMALL, col::on_surface_variant);
+            return;
+        }
+        text(what, {r.x, r.y + 26, r.w, 40}, F_BODY_SMALL, col::on_surface_variant);
         return;
     }
     if (!c.have) {
