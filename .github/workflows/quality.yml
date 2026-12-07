@@ -1,0 +1,47 @@
+# The repository's checks on every pull request and every push to main. None needs the disc image: the full build and
+# the game's own tests stay on the developer's machine (docs/BUILDING.md).
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    # the image is named, not ubuntu-latest, so the compiler changes only when this line does (GCC 13)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: tools/check.sh full
+        run: sh tools/check.sh full
+
+  windows:
+    # what Linux cannot compile: the Win32 / Direct3D 11 runtime files and the Windows launcher, with build.bat's
+    # flags, syntax only (/Zs). Errors fail the job; warnings are shown but do not yet.
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - name: MSVC syntax check, USA and European build
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+          cl 2>&1 | findstr /c:"Version"
+          mkdir "%RUNNER_TEMP%\usa" "%RUNNER_TEMP%\pal"
+          > "%RUNNER_TEMP%\usa\rec_region.h" echo #define TB_REGION_PAL 0
+          > "%RUNNER_TEMP%\pal\rec_region.h" echo #define TB_REGION_PAL 1
+          set CFLAGS=/nologo /std:c++17 /EHsc /Zs /bigobj /utf-8 /W3 /wd4100 /wd4244 /wd4267 /wd4996 /DNDEBUG /Iruntime /Ithird_party\SDL3\include
+          echo === runtime, USA build
+          cl %CFLAGS% /I"%RUNNER_TEMP%\usa" runtime\*.cpp || exit /b 1
+          echo === runtime, European build
+          cl %CFLAGS% /I"%RUNNER_TEMP%\pal" runtime\*.cpp || exit /b 1
+          echo === launcher
+          cl %CFLAGS% launcher\*.cpp runtime\settings.cpp || exit /b 1

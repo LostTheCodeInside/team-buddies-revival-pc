@@ -1,0 +1,4 @@
+#!/bin/sh
+# pre-push: tools/check.sh full, what CI runs on Linux (no disc image needed).
+set -eu
+exec sh "$(git rev-parse --show-toplevel)/tools/check.sh" full

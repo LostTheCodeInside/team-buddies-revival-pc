@@ -78,6 +78,20 @@ are committed, so building needs no shader compiler.
    plain build leaves `misses.txt` out on purpose: online play needs the same game build on every platform, so
    move a real find into `extra_seeds.txt` instead.
 
+## Checks
+
+`tools/check.sh` runs without the disc image, on Linux and macOS:
+
+```
+sh tools/check.sh fast   # seconds: nothing from the game in the repository, shell and Python syntax, shader includes up to date
+sh tools/check.sh full   # fast, then every C++ source of the Linux and macOS builds, syntax only, warnings as errors
+```
+
+`git config --local core.hooksPath .githooks` (once per clone) runs `fast` on the staged files before each commit and
+`full` before each push. CI (`.github/workflows/quality.yml`) runs `full` on Linux and compiles the Windows-only
+sources with MSVC, on every pull request and push to `main`. None of them builds or plays the game: that still needs
+the disc (below).
+
 ## Testing
 
 The game runs unattended with test-only environment variables (listed in `CHANGELOG.md`): `TB_INPUT` plays a
