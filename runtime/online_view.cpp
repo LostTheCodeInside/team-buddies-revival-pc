@@ -19,6 +19,7 @@
 //      clock is put back. Every machine does this alike (part of the online protocol, netplay.cpp PROTO).
 // Offline nothing changes: without a session the layout and the clock are left alone and no primitive is left out.
 #include "psx.h"
+#include "region.h"
 #include "platform_common.h"
 #include "rec.h"
 #include <algorithm>
@@ -33,10 +34,10 @@ extern u64 g_dbg_frames;
 
 namespace {
 
-const u32 CFG = 0x8004B394;       // match setup: u16 +0 views, u16 +2 human players, u32 +8 split layout (0 = full screen)
-inline u32 links() { return g_six ? 0x8000B000u : 0x800BB37Cu; }   // per view 12 bytes: view, camera, player
-const u32 DRAW_BUF = 0x80042F50;  // -> frame buffer record in use; its first word = where the next primitive goes
-const u32 SCREEN_W = 0x80046B2C, SCREEN_H = 0x80046B2E; // u16 each
+const u32 CFG = ra(0x8004B394u);       // match setup: u16 +0 views, u16 +2 human players, u32 +8 split layout (0 = full screen)
+inline u32 links() { return g_six ? 0x8000B000u : ra(0x800BB37Cu); }   // per view 12 bytes: view, camera, player
+const u32 DRAW_BUF = ra(0x80042F50u);  // -> frame buffer record in use; its first word = where the next primitive goes
+const u32 SCREEN_W = ra(0x80046B2Cu), SCREEN_H = ra(0x80046B2Eu); // u16 each
 const u32 MAX_VIEWS = 6;   // four in the game; six with g_six (six.cpp)
 
 struct Range { u32 lo, hi, view; };
@@ -74,10 +75,10 @@ bool s_menu_list; // the list going out is the menus'
 int s_hides;
 u32 s_mark_lo;    // where the open mark began (s_mark_open: it is one to leave out)
 bool s_mark_open;
-const u32 UNIT_MARK_2P = 0x8008960C, UNIT_MARK_3P = 0x80089D0C; // where the unit loops' calls return to
-const u32 BASE_MARK_2P = 0x80089A64, BASE_MARK_2P_B = 0x80089A8C, BASE_MARK_3P = 0x80089FC0; // the base loops'
-const u32 BASES = 0x801166A0, BASE_N = 0x8011669C, BASE_SIZE = 328;
-const u32 TEAMS = 0x800BAC58, TEAM_SIZE = 228, PLAYER_TEAMS = 0x800BDFBC, NOW = 0x800BDF9C;
+const u32 UNIT_MARK_2P = ra(0x8008960Cu), UNIT_MARK_3P = ra(0x80089D0Cu); // where the unit loops' calls return to
+const u32 BASE_MARK_2P = ra(0x80089A64u), BASE_MARK_2P_B = ra(0x80089A8Cu), BASE_MARK_3P = ra(0x80089FC0u); // the base loops'
+const u32 BASES = ra(0x801166A0u), BASE_N = ra(0x8011669Cu), BASE_SIZE = 328;
+const u32 TEAMS = ra(0x800BAC58u), TEAM_SIZE = 228, PLAYER_TEAMS = ra(0x800BDFBCu), NOW = ra(0x800BDF9Cu);
 const int RADAR_X = 70, RADAR_Y = 25, RADAR_W = 128, RADAR_H = 64; // online: the 2-player circle's box
 
 inline u32 rd32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
@@ -268,7 +269,7 @@ bool radar_move(u32 addr, u32* w, u32 n) {
 // whole screen, it is drawn like the 2-player HUD: the capsule top right, the ammo and health pictures twice the size
 // (the same texture), their numbers and the timer in the big digits (in VRAM all the same), the radar as the 2-player
 // circle (radar_circle). Only what is drawn changes.
-const u32 DIGITS_BIG = 0x801630D0, DIGITS_SMALL = 0x80163238; // the HUD's digits, 8 bytes each (u, v, w, h): 1-9, 0, :
+const u32 DIGITS_BIG = ra(0x801630D0u), DIGITS_SMALL = ra(0x80163238u); // the HUD's digits, 8 bytes each (u, v, w, h): 1-9, 0, :
 bool s_hud2;          // this list's HUD is drawn the 2-player way
 Box s_icon[4];        // the ammo and health pictures of this list (as the game put them): where their numbers begin
 int s_icons;

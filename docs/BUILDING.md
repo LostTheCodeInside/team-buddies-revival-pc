@@ -48,19 +48,25 @@ are copied next to the game and everything is signed ad hoc (not notarized). It 
 so arm64 rounds floats like x86 and online play stays in step with Windows and Linux.
 
 **The European disc (SCES-02986), experimental:** the port's patches and hooks (five and six players, the online
-menus, the extra maps, HD text) hold addresses of the USA build of the game, so another build recompiles without
-them: `recomp --no-patches` leaves every patch table out, and the runtime takes the disc its recompiled code names
-(`game_exe()`, `game_code()` in `rec.h`: the saves go to `savedata/SCES-02986/`). The game runs plain, at the
-PAL rate (the display mode the game sets picks 314 lines of 2168 cycles, 49.75 Hz, or NTSC's 263 of 2152).
+menus, the extra maps) and the runtime's RAM addresses are the USA build's, so a second set exists for the
+European build: `recomp/region_pal.inc` (the recompiler picks `region_usa.inc` or `region_pal.inc` by the boot
+executable) and `runtime/region_pal.inc` (`runtime/region.h`: `ra(address)` gives the European place of a USA
+address when the recompiled code is the European build's, `rec_region.h`). The runtime takes the disc its
+recompiled code names (`game_exe()`, `game_code()` in `rec.h`: the saves go to `savedata/SCES-02986/`) and runs
+at the PAL rate (the display mode the game sets picks 314 lines of 2168 cycles, 49.75 Hz, or NTSC's 263 of 2152).
 
 ```
-SEEDS=$PWD/extra_seeds_pal.txt RECOMP_FLAGS=--no-patches GEN=$PWD/generated-pal OUT=$PWD/build-macos-pal \
+SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-pal OUT=$PWD/build-macos-pal \
     DISC="path/to/Team Buddies (Europe) (En,Es,It).cue" ./build_mac.sh
 ```
 
 `extra_seeds_pal.txt` holds the code the recompiler misses on that disc, like `extra_seeds.txt` for the USA one.
-A European build cannot play online with a USA one (other code, other RAM), and the matchmaking server keeps
-them apart by build.
+`RECOMP_FLAGS=--no-patches` recompiles a disc plain, without any patch table (also a build of the game that has
+none). Both `region_pal.inc` files are made by `python tools/region_pal.py <USA .cue> generated/ <European .cue>
+generated-pal/`: the two builds share their source, so it pairs their functions and carries every address over;
+the few it cannot pair are checked by hand (`recomp --dis`) in its OVERRIDES. The extra maps stay off on the
+European build (its BUDDIES.DAT numbers its entries differently). A European build cannot play online with a USA
+one (other code, other RAM), and the matchmaking server keeps them apart by build.
 
 **Shaders:** `runtime/shaders/*.hlsl` are the one source of both renderers. After editing them run
 `python tools/build_shaders.py`: it writes the HLSL includes that Direct3D 11 compiles at start and the

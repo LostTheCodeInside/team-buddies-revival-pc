@@ -75,6 +75,7 @@ const SOCKET INVALID_SOCKET = -1;
 #include <thread>
 #include <vector>
 #include "psx.h"
+#include "region.h"
 #include "platform_common.h"
 #include "../server/tbmatch_proto.h"
 
@@ -1863,12 +1864,12 @@ void send_bye(const char* reason, u8 kind = BYE_LEFT) {
 
 // where the game keeps player i of a battle (+12 its number, +14 its pad); g_six: the moved table (six.cpp)
 const u32 PLAYER_SIZE = 316;
-u32 player_at(u32 i) { return (g_six ? 0x8000A400u : 0x800BA764u) + PLAYER_SIZE * i; }
+u32 player_at(u32 i) { return (g_six ? 0x8000A400u : ra(0x800BA764u)) + PLAYER_SIZE * i; }
 
 // The pause menu listens to the player who paused and to nobody else. When that player is out (the bits), nobody could
 // end the pause any more: the menu goes to player `next`, from its first page.
 void pass_pause(u32 out, u32 next) {
-    const u32 STATE = 0x800BDF8Cu, WHO = 0x800BDFA0u, PAGE = 0x800BC2A4u, ROW = 0x800BC2A0u;
+    const u32 STATE = ra(0x800BDF8Cu), WHO = ra(0x800BDFA0u), PAGE = ra(0x800BC2A4u), ROW = ra(0x800BC2A0u);
     if (mem_read32(STATE) != 2) return;            // 2: paused
     const u32 off = mem_read32(WHO) - player_at(0); // nobody (0): CONTROLLER REMOVED, which listens to everyone
     if (off % PLAYER_SIZE || off / PLAYER_SIZE >= (u32)MAX_PLAYERS || !((out >> (off / PLAYER_SIZE)) & 1)) return;
@@ -1886,12 +1887,12 @@ void pass_pause(u32 out, u32 next) {
 // players any more. It takes the pads from the last battle's players (not those of a six-player one, which are
 // elsewhere), so they are written there.
 void keep_ghosts() {
-    const u32 MNU_RUN = 0x800CF3BCu, MNU_STATE = 0x800CF3C0u, BS_COUNTDOWN = 0x800CD558u;
+    const u32 MNU_RUN = ra(0x800CF3BCu), MNU_STATE = ra(0x800CF3C0u), BS_COUNTDOWN = ra(0x800CD558u);
     if (!s_ghosts) return;
     const bool menus = rec_loaded_overlays().find("MNU") != std::string::npos;
     const bool leaving = mem_read32(MNU_RUN) == 2 || (mem_read32(MNU_STATE) == 2 && (s16)mem_read16(BS_COUNTDOWN) >= 0);
     if (s_warp || (menus && !leaving)) { // s_warp: the menus were not even there yet
-        for (u32 p = 0; menus && p < 4; p++) mem_write8(0x800BA764u + PLAYER_SIZE * p + 14, (u8)p);
+        for (u32 p = 0; menus && p < 4; p++) mem_write8(ra(0x800BA764u) + PLAYER_SIZE * p + 14, (u8)p);
         s_ghosts = 0;
         six_session(0);
         return;

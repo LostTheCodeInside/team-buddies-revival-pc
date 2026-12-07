@@ -1,6 +1,7 @@
 // cdrom.cpp - CD-ROM controller reading straight from the user's CUE/BIN image,
 // including XA-ADPCM streaming audio and CD-DA playback.
 #include "rec.h"
+#include "region.h"
 #include "psx.h"
 #include "level_gen.h"
 #include <atomic>
@@ -91,8 +92,8 @@ static u64 s_extra_hash;                      // FNV-1a of the built levels one 
 static const u32 EXTRA_FILE = 46, EXTRA_AS = 6, EXTRA_TYPE = 1, EXTRA_SPRITE = 35;
 static const char* const EXTRA_NAME[EXTRAS] = {"Four Fords (the 47th map)", "the 48th map"};
 static const char* const EXTRA_TAG[EXTRAS] = {"Four Fords", "the 48th map"};
-static const u32 MENU_FILE = 0x800CF392u, MENU_SPRITES = 0x800CDBC0u, MENU_SPRITE_OF = 0x800CD15Cu;
-static const u32 MENU_TYPE = 0x800CD1D8u, MENU_TYPES = 0x800CD1B8u;   // BATTLE SELECT: the type row, its record types
+static const u32 MENU_FILE = ra(0x800CF392u), MENU_SPRITES = ra(0x800CDBC0u), MENU_SPRITE_OF = ra(0x800CD15Cu);
+static const u32 MENU_TYPE = ra(0x800CD1D8u), MENU_TYPES = ra(0x800CD1B8u);   // BATTLE SELECT: the type row, its record types
 static const u32 LABEL_FROM[3] = {21, 23, 29};   // the labels the letters come from (level_label)
 
 bool extra_on() { return s_extra_pick.load(std::memory_order_relaxed) != 0; }
@@ -240,6 +241,10 @@ static bool dat_entry(u32 n, std::vector<u8>& out) {
 }
 
 static void cd_extra_level() {
+    if (strcmp(game_region(), "USA") != 0) {   // the entries below are the USA archive's (the European one has 1269)
+        plog("cd: the extra maps are made from the USA disc's archive only: BATTLE SELECT has the game's maps\n");
+        return;
+    }
     if (!dat_index("Four Fords", s_dat, s_dat_index, &s_dat_size)) return;
     auto word = [&](u32 off) { u32 v; memcpy(&v, &s_dat_index[off], 4); return v; };
     const u32 e = 213 + EXTRA_AS, start = word(4 + 8 * e), size = word(8 + 8 * e), next = word(4 + 8 * (e + 1));
