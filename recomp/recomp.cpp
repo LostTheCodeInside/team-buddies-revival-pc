@@ -2,7 +2,9 @@
 // Reads the game's executables straight from the user's disc image (CUE/BIN),
 // finds every function it can reach, and translates the MIPS R3000A code to C++.
 //
-// usage: recomp <game.cue> <outdir> [extra_seeds.txt]
+// usage: recomp [--no-patches] <game.cue> <outdir> [extra_seeds.txt ...]
+//   --no-patches: the game's code as it is, without the port's patches and hooks (they hold addresses of the USA
+//   build, SLUS-00869; another build of the game, such as the European SCES-02986, recompiles plain)
 
 #include <cstdio>
 #include <cstdlib>
@@ -611,6 +613,9 @@ static const struct { const char* img; u32 entry; const char* hook; } k_return_h
 // A patch changes the C emitted for one instruction: `from` (once in it) becomes `to`; without `from`, `to` runs
 // after the instruction.
 struct Patch { const char* img; u32 addr; const char* from; const char* to; int used; };
+// --no-patches: none of the tables below (patches, moved tables, hooks) is applied or checked. They hold addresses
+// of one build of the game (USA, SLUS-00869); another build (PAL) recompiles plain, without the port's additions.
+static bool g_patches = true;
 static Patch k_patches[] = {
     // neutral teams start at 6 instead of 4
     {"ENG", 0x8006D108u, "+ 4u", "+ (g_six ? 6u : 4u)"},
@@ -819,6 +824,7 @@ struct Emitter {
     std::vector<MoveRe> moves; // k_moves at work in this function
 
     void find_moves(const std::set<u32>& all) {
+        if (!g_patches) return;
         const std::string& id = imgs[ii].id;
         std::set<int> sets;
         for (Move& m : k_moves) {
@@ -842,6 +848,7 @@ struct Emitter {
     // the statement of the instruction at pc, with the patches for it; plain: on its own, not in a delay slot or a
     // load delay pair (code after it would run too early there)
     std::string patched(u32 pc, std::string s, bool plain) {
+        if (!g_patches) return s;
         const std::string& id = imgs[ii].id;
         for (Patch& p : k_patches) {
             if (p.addr != pc || id != p.img) continue;
@@ -915,12 +922,14 @@ struct Emitter {
         const bool escapes = lw_ra && !sw_ra;
         const std::string unwind = "if (c->escape) { if (c->escape == ra_entry) c->escape = 0; return; }";
         std::string ret_hook;
-        for (const auto& h : k_return_hooks)
-            if (im.id == h.img && f->entry == h.entry) ret_hook = std::string(h.hook) + "(c);";
+        if (g_patches)
+            for (const auto& h : k_return_hooks)
+                if (im.id == h.img && f->entry == h.entry) ret_hook = std::string(h.hook) + "(c);";
         find_moves(all);
         o << "void " << fname(ii, f->entry) << "(CPU* c) {\n";
-        for (Hook& h : k_entry_hooks)
-            if (im.id == h.img && f->entry == h.addr) { o << "    " << h.code << "\n"; h.used++; }
+        if (g_patches)
+            for (Hook& h : k_entry_hooks)
+                if (im.id == h.img && f->entry == h.addr) { o << "    " << h.code << "\n"; h.used++; }
         o << "    const u32 ra_entry = c->r[31]; (void)ra_entry;\n";
         o << "    SAFEPOINT();\n";
         if (f->entry != order.front()) o << "    goto L_" << H(f->entry) << ";\n";
@@ -1036,8 +1045,9 @@ struct Emitter {
                 line(delay_code(a));
                 line(call_to(t));
                 line(unwind);
-                for (Hook& h : k_call_hooks)
-                    if (im.id == h.img && a == h.addr) { line(h.code); h.used++; }
+                if (g_patches)
+                    for (Hook& h : k_call_hooks)
+                        if (im.id == h.img && a == h.addr) { line(h.code); h.used++; }
                 fall = a + 8;
                 block_start = true;
                 break;
@@ -1110,7 +1120,14 @@ static void add_seed(int ii, u32 a, std::vector<std::pair<int, u32>>& work) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) { fprintf(stderr, "usage: recomp <game.cue> <outdir> [seeds.txt ...]\n"); return 1; }
+    // --no-patches anywhere on the command line: the game's code as it is, without the port's patches (see g_patches)
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "--no-patches") == 0) {
+            g_patches = false;
+            for (int j = i; j + 1 < argc; j++) argv[j] = argv[j + 1];
+            argc--; i--;
+        }
+    if (argc < 3) { fprintf(stderr, "usage: recomp [--no-patches] <game.cue> <outdir> [seeds.txt ...]\n"); return 1; }
     Disc disc;
     if (!disc.open(argv[1])) { fprintf(stderr, "cannot open disc %s\n", argv[1]); return 1; }
     std::string out = argv[2];
@@ -1313,11 +1330,13 @@ int main(int argc, char** argv) {
         for (auto& s : files) lst << s << "\n";
         lst << "rec_table.cpp\n";
     }
-    for (const Patch& p : k_patches) if (!p.used) patch_fail("never emitted", p.img, p.addr, p.to);
-    for (const Hook& h : k_entry_hooks) if (!h.used) patch_fail("no function starts here", h.img, h.addr, h.code);
-    for (const Hook& h : k_call_hooks) if (!h.used) patch_fail("no call here", h.img, h.addr, h.code);
-    for (const Move& m : k_moves)
-        for (size_t k = 0; k < m.at.size(); k++) if (!m.seen[k]) patch_fail("never emitted", m.img, m.at[k], "moved table");
+    if (g_patches) {
+        for (const Patch& p : k_patches) if (!p.used) patch_fail("never emitted", p.img, p.addr, p.to);
+        for (const Hook& h : k_entry_hooks) if (!h.used) patch_fail("no function starts here", h.img, h.addr, h.code);
+        for (const Hook& h : k_call_hooks) if (!h.used) patch_fail("no call here", h.img, h.addr, h.code);
+        for (const Move& m : k_moves)
+            for (size_t k = 0; k < m.at.size(); k++) if (!m.seen[k]) patch_fail("never emitted", m.img, m.at[k], "moved table");
+    }
     printf("moved table references:");
     for (const auto& m : g_moved) printf(" %08X x%d", m.first, m.second);
     printf("\n");

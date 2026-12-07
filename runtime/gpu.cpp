@@ -15,6 +15,7 @@ static bool s_tex_disable_allowed;
 
 // display
 static u32 s_disp_x, s_disp_y, s_hrange = 0xC60260, s_vrange = 0x3FC10, s_dmode;
+u32 g_cycles_per_line = 2152, g_lines_per_frame = 263;   // NTSC until the game says otherwise (GP1(08h))
 static bool s_disp_off = true;
 static u64 s_flips; // frames the game has shown (display start moved)
 u64 gpu_flips() { return s_flips; }
@@ -141,7 +142,7 @@ static u32 gpustat() {
     case 3: if (s_download) v |= 1u << 25; break;
     }
     // even/odd line: toggles per scanline (or per field when interlaced)
-    u64 line = (cpu_now() / CYCLES_PER_LINE) % LINES_PER_FRAME;
+    u64 line = (cpu_now() / g_cycles_per_line) % g_lines_per_frame;
     bool interlaced = (s_dmode & 0x24) == 0x24;
     if (interlaced) { if (s_field) v |= 1u << 31; v &= ~(1u << 13); if (s_field) v |= 1u << 13; }
     else if (line & 1) v |= 1u << 31;
@@ -646,7 +647,17 @@ void gpu_gp1(u32 v) {
     }
     case 0x06: s_hrange = v & 0xFFFFFF; break;
     case 0x07: s_vrange = v & 0xFFFFF; break;
-    case 0x08: s_dmode = v & 0x7F; break;
+    case 0x08: {
+        s_dmode = v & 0x7F;
+        const bool pal = (s_dmode & 0x08) != 0;   // bit 3: PAL (50 Hz) / NTSC (60 Hz)
+        const u32 cpl = pal ? 2168 : 2152, lpf = pal ? 314 : 263;
+        if (cpl != g_cycles_per_line || lpf != g_lines_per_frame) {
+            g_cycles_per_line = cpl;
+            g_lines_per_frame = lpf;
+            plog("gpu: %s video mode, %u lines a frame (%.2f Hz)\n", pal ? "PAL" : "NTSC", lpf, (double)CPU_HZ / (double)cycles_per_frame());
+        }
+        break;
+    }
     case 0x09: s_tex_disable_allowed = v & 1; break;
     case 0x10: case 0x11: case 0x12: case 0x13: case 0x14: case 0x15: case 0x16: case 0x17:
     case 0x18: case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: case 0x1F:

@@ -94,7 +94,7 @@ u32 g_dbg_last_bios;
 static u64 g_dbg_present_us;
 
 static void ev_vblank(int id) {
-    sched_repeat(id, CYCLES_PER_FRAME, ev_vblank);
+    sched_repeat(id, cycles_per_frame(), ev_vblank);
     if (++g_dbg_frames % 60 == 0 && g_settings.log_level >= 2) {
         DisplayInfo d = gpu_display();
         plog("[frame %llu] cycles=%llu exc=%llu bios=%llu last=%03X istat=%03X imask=%03X sr=%08X disp=%dx%d@%d,%d%s%s\n",
@@ -174,7 +174,7 @@ static double timer_rate(int n) {
         int div = d.w >= 640 ? 4 : d.w >= 512 ? 5 : d.w >= 368 ? 7 : d.w >= 320 ? 8 : 10;
         return div * (33.8688 / 53.693175);
     }
-    if (n == 1 && (src & 1)) return (double)CYCLES_PER_LINE;
+    if (n == 1 && (src & 1)) return (double)g_cycles_per_line;
     if (n == 2 && (src & 2)) return 8.0;
     return 1.0;
 }
@@ -457,5 +457,5 @@ void dma_write(u32 off, u32 v) {
 
 // ---------------------------------------------------------------- startup
 void sched_start() {
-    sched_set(EV_VBLANK, CYCLES_PER_FRAME, ev_vblank);
+    sched_set(EV_VBLANK, cycles_per_frame(), ev_vblank);
 }

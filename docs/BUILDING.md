@@ -42,9 +42,25 @@ for updates it uses the system's libcurl, CommonCrypto and Security.framework.
 ./build_mac.sh launcher   # rebuild only the launcher
 ```
 
-`DISC`, `OUT` (default `build-macos/`), `CXX` and `JOBS` can be set. `libSDL3.0.dylib` and `libMoltenVK.dylib`
+`DISC`, `OUT` (default `build-macos/`), `GEN` (the recompiled code, default `generated/`), `RECOMP_FLAGS`,
+`SEEDS` (default `extra_seeds.txt`), `CXX` and `JOBS` can be set. `libSDL3.0.dylib` and `libMoltenVK.dylib`
 are copied next to the game and everything is signed ad hoc (not notarized). It builds with `-ffp-contract=off`
 so arm64 rounds floats like x86 and online play stays in step with Windows and Linux.
+
+**The European disc (SCES-02986), experimental:** the port's patches and hooks (five and six players, the online
+menus, the extra maps, HD text) hold addresses of the USA build of the game, so another build recompiles without
+them: `recomp --no-patches` leaves every patch table out, and the runtime takes the disc its recompiled code names
+(`game_exe()`, `game_code()` in `rec.h`: the saves go to `savedata/SCES-02986/`). The game runs plain, at the
+PAL rate (the display mode the game sets picks 314 lines of 2168 cycles, 49.75 Hz, or NTSC's 263 of 2152).
+
+```
+SEEDS=$PWD/extra_seeds_pal.txt RECOMP_FLAGS=--no-patches GEN=$PWD/generated-pal OUT=$PWD/build-macos-pal \
+    DISC="path/to/Team Buddies (Europe) (En,Es,It).cue" ./build_mac.sh
+```
+
+`extra_seeds_pal.txt` holds the code the recompiler misses on that disc, like `extra_seeds.txt` for the USA one.
+A European build cannot play online with a USA one (other code, other RAM), and the matchmaking server keeps
+them apart by build.
 
 **Shaders:** `runtime/shaders/*.hlsl` are the one source of both renderers. After editing them run
 `python tools/build_shaders.py`: it writes the HLSL includes that Direct3D 11 compiles at start and the

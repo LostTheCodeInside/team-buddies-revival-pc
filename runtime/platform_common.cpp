@@ -441,7 +441,7 @@ static void wait_until(long long t) {
 // own rate. TB_PACE_LOCK=0 (test harness): the screen is never followed.
 static bool s_follow; // pace_hz follows the screen
 static double pace_hz() {
-    const double game = (double)CPU_HZ / (double)CYCLES_PER_FRAME;
+    const double game = (double)CPU_HZ / (double)cycles_per_frame();
     static const bool off = getenv("TB_PACE_LOCK") && !atoi(getenv("TB_PACE_LOCK"));
     double hz = game;
     const double ref = netplay_ref_hz();
@@ -460,7 +460,7 @@ static double pace_hz() {
     }
     return hz;
 }
-double platform_pace_ratio() { return pace_hz() / ((double)CPU_HZ / (double)CYCLES_PER_FRAME); }
+double platform_pace_ratio() { return pace_hz() / ((double)CPU_HZ / (double)cycles_per_frame()); }
 bool platform_follows_screen() {
     pace_hz();
     return s_follow;

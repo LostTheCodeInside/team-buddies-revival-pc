@@ -570,9 +570,10 @@ bool variant_ground() {
 }
 } // namespace
 
-// the level loader's own steps, run again on the new grids (generated code)
-void f_ENG_800A7FBC(CPU* c);   // the heights' bounds: a0, a1 = the 8 x 8 blocks' lowest and highest, a2 = the heights
-void f_ENG_800A74C0(CPU* c);   // the light of the cells, from the heights and the tiles
+// the level loader's own steps, run again on the new grids (generated code, looked up by address: a build of another
+// region has no function of these names, and never gets here since its recompiled code carries no hooks)
+const u32 ENG_HEIGHT_BOUNDS = 0x800A7FBCu;   // the heights' bounds: a0, a1 = the 8 x 8 blocks' lowest and highest, a2 = the heights
+const u32 ENG_CELL_LIGHT = 0x800A74C0u;      // the light of the cells, from the heights and the tiles
 
 // ENG 800A5A88, loading a level: after the zone map (800A65BC). The heights, their bounds, the tiles, the animated cells
 // and the light (800A5AC8) are in already: change the grids, then work out the bounds and the light again. The CPU's
@@ -588,10 +589,12 @@ void six_more_land(CPU* c) {
     c->r[4] = mem_read32(0x800BB3ECu);
     c->r[5] = mem_read32(0x800BB3E8u);
     c->r[6] = mem_read32(HEIGHTS);
+    const RecFn bounds = rec_lookup(ENG_HEIGHT_BOUNDS), light = rec_lookup(ENG_CELL_LIGHT);
+    if (!bounds || !light) { plog("six: the level loader's steps are not in this build\n"); memcpy(c->r, r, sizeof r); return; }
     c->r[31] = 0x800A5A90u;
-    f_ENG_800A7FBC(c);
+    bounds(c);
     c->r[31] = 0x800A5A90u;
-    f_ENG_800A74C0(c);
+    light(c);
     memcpy(c->r, r, sizeof r);
     c->hi = hi;
     c->lo = lo;

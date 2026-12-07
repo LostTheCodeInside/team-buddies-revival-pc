@@ -16,7 +16,7 @@
 #include "files.h"
 #include "platform_common.h"
 
-static const char* const kGameCode = "SLUS-00869";
+// the save folder is named after the game's code (rec.h game_code(): SLUS-00869 for the USA disc)
 static const int FRAME = 128, BLOCK = 8192, CARD_SIZE = 128 * 1024, SYNC_DELAY = 30; // vblanks
 
 struct Slot {
@@ -288,7 +288,7 @@ void card_init(const std::string& root, const std::string& legacy_dir) {
     for (int s = 0; s < 2; s++) {
         Slot& sl = s_slot[s];
         sl = Slot();
-        sl.dir = root + PATH_SEP + kGameCode + (s ? PATH_SEP "card2" : "");
+        sl.dir = root + PATH_SEP + game_code() + (s ? PATH_SEP "card2" : "");
         std::string mcd = legacy_dir + PATH_SEP "card" + std::to_string(s + 1) + ".mcd";
         if (path_exists(mcd) && !migrate(s, root, mcd)) {
             // unreadable old card: keep using it exactly as before rather than lose anything

@@ -2,6 +2,7 @@
 // (controllers: gamepad.cpp), audio, presentation through the SDL GPU API (sdl_present.cpp), crash and hang
 // reports. What it shares with the Win32 layer is in platform_common.cpp.
 #include "../platform_common.h"
+#include "../rec.h"
 #include "../files.h"
 #include "sdl_platform.h"
 #include "app_icon.h"
@@ -381,10 +382,12 @@ std::string platform_ask_disc() {
         while (SDL_PollEvent(&e)) {}
         SDL_Delay(10);
     }
-    if (pick.path.empty())
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Team Buddies",
-                                 "No disc image was chosen.\nStart the game with the path of your Team Buddies (USA, SLUS-00869) "
-                                 ".cue file, or put the disc image next to the game.", nullptr);
+    if (pick.path.empty()) {
+        char msg[256];
+        snprintf(msg, sizeof msg, "No disc image was chosen.\nStart the game with the path of your Team Buddies (%s, %s) "
+                 ".cue file, or put the disc image next to the game.", game_region(), game_code());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Team Buddies", msg, nullptr);
+    }
     return pick.path;
 }
 

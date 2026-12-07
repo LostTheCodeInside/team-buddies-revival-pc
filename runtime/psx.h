@@ -40,9 +40,10 @@ u64 cpu_now();             // current time in CPU cycles
 void sched_run();
 
 const u64 CPU_HZ = 33868800;
-const u64 CYCLES_PER_LINE = 2152;
-const u64 LINES_PER_FRAME = 263;
-const u64 CYCLES_PER_FRAME = CYCLES_PER_LINE * LINES_PER_FRAME;
+// Video timing, set by the game's display mode (GP1(08h) bit 3, gpu.cpp): NTSC 263 lines of 2152 CPU cycles
+// (59.84 Hz, the USA disc), PAL 314 lines of 2168 (49.75 Hz, the European disc).
+extern u32 g_cycles_per_line, g_lines_per_frame;
+inline u64 cycles_per_frame() { return (u64)g_cycles_per_line * g_lines_per_frame; }
 
 // ------------------------------------------------------------------ interrupts
 enum { IRQ_VBLANK, IRQ_GPU, IRQ_CDROM, IRQ_DMA, IRQ_TIMER0, IRQ_TIMER1, IRQ_TIMER2, IRQ_SIO0, IRQ_SIO1, IRQ_SPU, IRQ_PIO };

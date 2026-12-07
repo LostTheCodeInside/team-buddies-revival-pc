@@ -263,4 +263,10 @@ struct RecImage {
 extern const RecFunc g_rec_funcs[];
 extern const int g_rec_func_count;
 extern const RecImage g_rec_images[];
+
+// The game this build was recompiled from (g_rec_images[0] is the boot executable): its file on the disc
+// ("SLUS_008.69"), its code ("SLUS-00869": the save folder) and its region ("USA", "Europe", or "").
+const char* game_exe();
+const char* game_code();
+const char* game_region();
 extern const int g_rec_image_count;

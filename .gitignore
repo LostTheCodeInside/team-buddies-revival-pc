@@ -5,6 +5,7 @@
 /build-linux/
 # recompiler output: the game's program translated to C++
 /generated/
+/generated-*/
 # files extracted from the disc
 /disc/
 # disc images
@@ -51,3 +52,4 @@ aicache/
 Thumbs.db
 desktop.ini
 /build-macos/
+/build-macos-*/
