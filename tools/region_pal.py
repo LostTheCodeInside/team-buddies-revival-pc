@@ -192,6 +192,10 @@ CODE_OVERRIDES = {
 }
 DATA_OVERRIDES = {
     0x801FFFFC: 0x801FFFFC,            # the top of RAM (the stack)
+    # the HUD's digit sprites (online_view.cpp), in a file the battle loads: found in a European battle's RAM
+    # (TB_RAM_DUMP) by the USA bytes; the heap after GAME.BIN sits 0x2494 higher, as GAME.BIN ends there
+    0x801630D0: 0x80165564, 0x80163238: 0x801656CC,
+    0x80046B2E: 0x80049062,            # the screen's height, the u16 after its width (80046B2C -> 80049060)
     0x800198D8: 0x800198D8, 0x800198DC: 0x800198DC, 0x800198E0: 0x800198E0, 0x800198E4: 0x800198E4, 0x800198E8: 0x800198E8,  # diagnostics only
 }
 MOVE_IMM_OVERRIDES = {(0, -22514): -13054}   # players + 170: the players table (USA 800BA764 -> 800BCC58) + 0xAA
