@@ -35,4 +35,5 @@ Read `CONTEXT.md` next: where code goes and who owns what. Keep this file under 
 
 ## Git
 - One task, one branch, one PR to `main`; squash merge. Never push to `main` or force-push.
+- A task starts from a brief (`docs/task-brief.md`): plan first, code after the plan is approved.
 - Commit messages: one plain English sentence saying what changes, like `git log`.
