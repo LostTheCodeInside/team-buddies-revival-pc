@@ -32,6 +32,8 @@ struct RoomView {
     int stage = 0;              // the game's LobbyStage: 0 off, 1 searching, 2 connecting, 3 cards, 4 waiting,
                                 // 5 starting, 6 leaving, 7 failed
     bool host = false, quick = false, can_start = false, playing = false, solo = false; // solo: a battle against the computer
+    bool battle = false, between = false; // in a battle (the game's window up); back at BATTLE SELECT after one
+    int players = 0;                       // the session's players (the waiting room's count before it)
     int count = 0, me = 0, slots = 6, percent = 0;
     int slot[6] = {}, ping[6] = {-1, -1, -1, -1, -1, -1}; // LobbySlot: 0 empty, 1 joining, 2 in, 3 ready; ms
     std::string code, error;

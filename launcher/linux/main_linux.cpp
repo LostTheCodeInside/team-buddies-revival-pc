@@ -359,11 +359,12 @@ void text_input(bool on) {
     if (on) SDL_StartTextInput(s_window);
     else SDL_StopTextInput(s_window);
 }
-void game_ended() {
+void show_window() {
     s_hidden = false;
     if (s_window) { SDL_ShowWindow(s_window); SDL_RaiseWindow(s_window); }
     s_dirty = true;
 }
+void game_ended() { show_window(); }
 bool restart_updated(const std::wstring& dir) {
     if (s_lock >= 0) { ::close(s_lock); s_lock = -1; } // or the new one would find this one still running
     pid_t pid = 0;

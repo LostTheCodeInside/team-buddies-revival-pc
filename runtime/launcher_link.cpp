@@ -12,6 +12,10 @@
 // (the rows' words in the game's text, its language). The host's launcher answers with "battle TYPE MAP LIMIT TOYS"
 // (netplay_set_battle: it comes with START) or "battle off". With a battle from the launcher the window waits for the
 // battle itself (the GAME overlay), not just the first frame of the match.
+// Between battles (a battle was played and the menus are back at BATTLE SELECT) the window hides again and the state
+// line says between=1; the host's launcher sends its next battle ("battle ...") and "next": the host's game puts it
+// in its own input of one frame (launcher_link_input, read by the flow in online_menu.cpp), so every game takes it
+// on the same frame, and the window shows when that battle has loaded. The state line also says battle=1 in a battle.
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -53,6 +57,10 @@ bool s_background = false;   // the window is not shown yet
 bool s_solo = false;
 int s_solo_cpus = -1;          // -1: as many as the map holds
 int s_solo_state = 0;          // 0 waiting, 1 asked to start, 2 the battle is on
+bool s_background = false;   // the window is not shown yet (or hidden again between battles)
+bool s_seen_battle = false;  // this session has played a battle (the GAME overlay was loaded)
+bool s_between = false;      // back at BATTLE SELECT after a battle, the window hidden
+bool s_next = false;         // the host's launcher said "next": its battle goes out with the next frame
 LinkSock s_sock = NO_SOCK;
 sockaddr_in s_to = {};
 std::string s_last;          // the state line sent last
@@ -141,9 +149,13 @@ std::string state_line() {
     const LobbyInfo L = netplay_lobby();
     const bool playing = netplay_active() && !s_background;
     char head[256];
-    snprintf(head, sizeof head, "TBROOM 1 stage=%d host=%d quick=%d code=%s count=%d me=%d slots=%d percent=%d start=%d playing=%d",
-             (int)L.stage, L.host ? 1 : 0, L.quick ? 1 : 0, L.code.empty() ? "-" : L.code.c_str(), L.count, L.me, L.slots,
-             L.percent, L.can_start ? 1 : 0, playing ? 1 : 0);
+    const bool in_battle = playing && rec_loaded_overlays().find("GAME") != std::string::npos;
+    snprintf(head, sizeof head, "TBROOM 1 stage=%d host=%d quick=%d code=%s count=%d me=%d slots=%d percent=%d start=%d playing=%d"
+             " battle=%d between=%d players=%d",
+             (int)L.stage, L.host ? 1 : 0, L.quick ? 1 : 0, L.code.empty() ? "-" : L.code.c_str(), L.count,
+             netplay_active() ? netplay_local_slot() : L.me, L.slots,
+             L.percent, L.can_start ? 1 : 0, playing ? 1 : 0, in_battle ? 1 : 0, s_between ? 1 : 0,
+             netplay_active() ? netplay_pings().players : L.count);
     std::string s = head;
     s += " slot=";
     for (int k = 0; k < 6; k++) s += std::to_string(L.slot[k]) + (k < 5 ? "," : "");
@@ -186,6 +198,7 @@ void command(const std::string& c) {
         if (netplay_lobby().stage != LOBBY_OFF) netplay_lobby_leave(); // --exit-after-session: the game ends
         else if (!netplay_leave()) platform_request_quit();
     } else if (c.compare(0, 6, "emote ") == 0) netplay_emote(atoi(c.c_str() + 6));
+    else if (c == "next") s_next = s_between && netplay_local_slot() == 0; // only the host's counts
     else if (c == "battle off") netplay_set_battle(BattleSetup{});
     else if (c.compare(0, 7, "battle ") == 0) {
         int t = 0, m = 0, l = 1, y = 0;
@@ -224,12 +237,28 @@ void launcher_link_start(int argc, char** argv) {
 
 bool launcher_background() { return s_background; }
 
+void launcher_link_input() {
+    if (!s_next) return;
+    s_next = false;
+    const BattleSetup b = netplay_battle_pick();
+    if (!b.on || !netplay_active()) return;
+    PadState& p = g_pads[0];
+    p.buttons = 0;
+    p.lx = (u8)(b.type << 6 | (b.map & 63));
+    p.ly = (u8)(b.limit << 5 | (b.toys & 31));
+    p.rx = 0x5A;
+    p.ry = 0xA5;
+    plog("launcher: the next battle (type %d, map %d, limit %d, toys %d) goes out with this frame\n", b.type, b.map, b.limit, b.toys);
+}
+
 // every frame, on the game thread: the window once the match begins; the state out, the commands in
 void launcher_link_tick() {
     // the window: at the match's first frame, or with a battle from the launcher once the battle has loaded
-    if (s_background && netplay_active() && !netplay_warping() &&
-        (!netplay_battle().on || rec_loaded_overlays().find("GAME") != std::string::npos)) {
-        s_background = false;
+    const bool game = rec_loaded_overlays().find("GAME") != std::string::npos;
+    if (!netplay_active()) s_seen_battle = s_between = false;
+    else if (game) s_seen_battle = true;
+    if (s_background && netplay_active() && !netplay_warping() && (!netplay_battle().on || game)) {
+        s_background = s_between = false;
         plog("launcher: the match begins: the window shows\n");
         platform_show_window();
     }
@@ -246,6 +275,13 @@ void launcher_link_tick() {
             platform_request_quit();
             s_solo_state = 3;
         }
+    }
+    // between battles (the launcher's sessions only): the window goes, the launcher shows the room
+    if (s_sock != NO_SOCK && !s_background && s_seen_battle && netplay_active() && netplay_battle().on && !game &&
+        online_flow_party()) {
+        s_background = s_between = true;
+        plog("launcher: the battle is over: the window hides, the launcher shows\n");
+        platform_hide_window();
     }
     if (s_sock == NO_SOCK) return;
     char buf[256];

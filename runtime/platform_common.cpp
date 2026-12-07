@@ -762,6 +762,7 @@ void poll_input() {
             intro_phase = 2;
         }
     }
+    launcher_link_input(); // between battles: the host's next battle goes out as this frame's input
     netplay_sync(); // online: replaces the pads with both players' input for this frame
     launcher_link_tick();
     discord_tick();

@@ -3304,6 +3304,24 @@ void netplay_sync() {
     // TB_NET_END=frame ends the session on this machine there, as if the host had left (test harness)
     static const u32 end_at = getenv("TB_NET_END") ? (u32)atoi(getenv("TB_NET_END")) : 0;
     if (end_at && s_frame == end_at) { end_session("the host left", "left"); return; }
+    // test harness, at the session's frames (the same point of the game on every machine): TB_NET_DUMP="f1,f2" writes
+    // RAM to ram_<frame>.bin in TB_SHOT_DIR; TB_NET_POKE="hexaddr=byte@frame;.." writes a byte (give every player
+    // the same, or the session desyncs)
+    if (const char* e = getenv("TB_NET_DUMP"))
+        for (const char* p = e; *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : "")
+            if ((u32)atoi(p) == s_frame) {
+                const std::string dir = getenv("TB_SHOT_DIR") ? getenv("TB_SHOT_DIR") : ".";
+                if (FILE* f = fopen((dir + "/ram_" + std::to_string(s_frame) + ".bin").c_str(), "wb")) {
+                    fwrite(g_ram, 1, 0x200000, f);
+                    fclose(f);
+                }
+                plog("netplay: test: RAM at frame %u\n", s_frame);
+            }
+    if (const char* e = getenv("TB_NET_POKE"))
+        for (const char* p = e; *p; p = strchr(p, ';') ? strchr(p, ';') + 1 : "") {
+            unsigned a = 0, v = 0, at = 0;
+            if (sscanf(p, "%x=%u@%u", &a, &v, &at) == 3 && at == s_frame) { g_ram[a & 0x1FFFFF] = (u8)v; plog("netplay: test: poke %x=%u\n", a, v); }
+        }
     if (s_warp && warp_frame()) return;
     if (!s_active) return;
     if (const int w = s_emote_req.exchange(0)) // this machine's quick chat: the host to everyone, a client to it

@@ -1581,7 +1581,8 @@ static void room_ended() {
 
 static void room_tick() {
     if (!s_room || !room_link_poll(s_rv)) return;
-    if (s_rv.playing) plat::hide_window(); // the match's window is up
+    if (s_rv.playing) plat::hide_window();      // the match's window is up
+    else if (s_rv.between) plat::show_window(); // a battle is over: the next one is picked here
     if (s_rv.solo && s_rv.playing) s_solo_again = true; // when the battle ends the game ends: the room comes back
     plat::redraw();
 }
@@ -1837,7 +1838,7 @@ static void page_battle(Rc r, const RoomView& v) {
     using namespace ui;
     text(L"BATTLE", {r.x, r.y, 200, 18}, F_LABEL_SMALL, col::tertiary);
     const BattleCatalog& c = room_battles();
-    if (!v.host) {
+    if (!(v.between ? v.me == 0 : v.host)) {
         text(L"The host picks the battle. The game opens straight in it once the host starts.", {r.x, r.y + 26, r.w, 40},
              F_BODY_SMALL, col::on_surface_variant);
         return;
@@ -1846,9 +1847,9 @@ static void page_battle(Rc r, const RoomView& v) {
         text(L"Reading the game's battles...", {r.x, r.y + 26, r.w, 20}, F_BODY_SMALL, col::on_surface_variant);
         return;
     }
-    const int players = v.solo ? (s_solo_cpus ? 1 + s_solo_cpus : 2) : std::max(2, v.count);
+    const int players = v.solo ? (s_solo_cpus ? 1 + s_solo_cpus : 2) : std::max(2, v.between ? v.players : v.count);
     const float gap = 12, w = (r.w - 3 * gap) / 4;
-    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8 || v.between;
     const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
     label(0, L"Type");
     label(1, L"Map");
@@ -1914,9 +1915,15 @@ static void page_room() {
     case 7: status = v.error.empty() ? std::wstring(L"The room is gone.") : plat::from_utf8(v.error); break;
     default: status = !v.heard ? L"Starting the game in the background..." : v.playing ? L"Match in progress." : L"Starting the match..."; break;
     }
+    if (v.between) status = v.me == 0 ? L"Battle over. Pick the next one, or leave." : L"Battle over. Waiting for the host's next battle.";
     text(status, {rc.x + 24, rc.y + 90, rc.w - 48, 22}, F_BODY, v.stage == 7 ? col::error : col::on_surface_variant);
 
-    // the players: a seat each, the room's size (solo: you and the computer teams, as many as chosen)
+    // the players: a seat each, the room's size (solo: you and the computer teams, as many as chosen; between
+    // battles: the session's players, as they came in)
+    if (v.between) {
+        text(std::to_wstring(v.players) + L" players in the session" + (v.me == 0 ? L": you are the host." : L"."),
+             {rc.x + 24, rc.y + 130, rc.w - 48, 22}, F_BODY, col::on_surface_variant);
+    }
     static const u32 kTeam[] = {col::primary, col::tertiary, 0xFFFFB4AB, col::success, 0xFFE0B0FF, 0xFFFFCC80};
     if (v.solo) {
         static const std::vector<std::wstring> kCpus = {L"As the map holds", L"1", L"2", L"3"};
@@ -1938,7 +1945,7 @@ static void page_room() {
     }
     const int seats = std::clamp(v.slots, 2, 6);
     const float sw = (rc.w - 48 - (seats - 1) * 10) / seats;
-    for (int k = 0; k < seats && !v.solo; k++) {
+    for (int k = 0; k < seats && !v.solo && !v.between; k++) {
         Rc s = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 96};
         const int st = v.slot[k];
         fill(s, st ? col::surface_high : col::surface_low, 12);
@@ -1973,7 +1980,14 @@ static void page_room() {
         s_solo_again = false;
         room_link_send("leave");
     }
-    if (v.host && button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, v.solo ? L"Start battle" : L"Start match", ic::play, v.can_start && v.stage == 4)) {
+    if (v.between && v.me == 0) { // the session goes on: the next battle, in every player's game at once
+        if (button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Next battle", ic::play,
+                          s_pick_sent.compare(0, 7, "battle ") == 0 && s_pick_sent != "battle off")) {
+            room_link_send(s_pick_sent.c_str());
+            room_link_send("next");
+        }
+    } else if (v.host && !v.between &&
+               button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, v.solo ? L"Start battle" : L"Start match", ic::play, v.can_start && v.stage == 4)) {
         if (v.solo) room_link_send(("cpus " + std::to_string(s_solo_cpus ? s_solo_cpus : -1)).c_str());
         if (!s_pick_sent.empty()) room_link_send(s_pick_sent.c_str()); // the battle first: it goes with START
         room_link_send("start");

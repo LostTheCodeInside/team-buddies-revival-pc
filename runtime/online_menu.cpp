@@ -943,6 +943,8 @@ struct Flow {
     bool gone[FLOW_MAX] = {}; // out of the online session: counts as ready
     bool go = false;         // TEAM SELECT was left to start the battle (not back to BATTLE SELECT)
     bool setup_done = false; // the battle picked in the launcher (netplay_battle) is in BATTLE SELECT's rows
+    bool launcher = false;   // the session's battles come from the launcher: TEAM SELECT goes by itself
+    BattleSetup next;        // between battles: the host's next battle, from its input (launcher_link_input)
     struct Swap { u32 at = 0, old = 0; u8 code[8] = {}; } swaps[2]; // lines that read something else until the menus' frame is over
     int nswaps = 0;
     int players = 0;
@@ -1232,6 +1234,14 @@ void flow_pre(CPU* c) {
     if (f.phase != was) plog("online menu: flow %d (screen %d, %d players)\n", (int)f.phase, state, n);
     online_series_menus();
 
+    // between battles the host's launcher sends the next battle as one frame of the host's input: the right stick at
+    // 0x5A, 0xA5 (no hand holds it there), the left stick type << 6 | map and limit << 5 | toys. Every game reads it
+    // from the session's input on the same frame; the pad then reads as untouched.
+    if (f.phase == P_BATTLE && g_pads[0].rx == 0x5A && g_pads[0].ry == 0xA5) {
+        f.next = BattleSetup{1, (u8)(g_pads[0].lx >> 6), (u8)(g_pads[0].lx & 63), (u8)(g_pads[0].ly >> 5), (u8)(g_pads[0].ly & 31)};
+        g_pads[0].buttons = 0;
+        g_pads[0].lx = g_pads[0].ly = g_pads[0].rx = g_pads[0].ry = 0x80;
+    }
     Keys in[FLOW_MAX], out[FLOW_MAX];
     flow_read(n, in);
     if (f.phase == P_BATTLE || f.phase == P_TEAMS) { // quick chat: this machine's player only (it sends it)
@@ -1319,7 +1329,7 @@ void flow_pre(CPU* c) {
         flow_text(STR_CONTINUE, "START");
         const u16 arrows = PAD_LEFT | PAD_RIGHT;
         bool all = true, sound = false;
-        const bool from_launcher = netplay_battle().on != 0; // everyone ready at once, the battle starts by itself
+        const bool from_launcher = f.launcher; // everyone ready at once, the battle starts by itself
         for (int i = 1; i < n; i++) {
             if (from_launcher) f.ready[i] = true;
             if (netplay_player_gone(who[i]) || f.left[who[i]]) { f.ready[i] = f.gone[i] = true; continue; } // nobody waits for it
@@ -1362,8 +1372,10 @@ void flow_pre(CPU* c) {
         return;
     }
     flow_open(c, true); // every frame: the game may make its lists again
-    const BattleSetup bs = netplay_battle();
-    if (bs.on && !f.setup_done) { // the battle picked in the launcher: in the rows, then NEXT as the host pressed it
+    const BattleSetup bs = f.next.on ? f.next : f.setup_done ? BattleSetup{} : netplay_battle();
+    if (bs.on && bs.type < 4 && bs.limit < 5 && bs.toys < 25) { // the launcher's battle: in the rows, then NEXT as the host
+        f.next = BattleSetup{};
+        f.launcher = true;
         w16(BS_TYPE, bs.type);
         w16(BS_MAP, bs.map);
         w16(BS_LIMIT, bs.limit);

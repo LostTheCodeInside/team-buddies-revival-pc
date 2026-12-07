@@ -54,6 +54,7 @@ void choose_map();              // the same for a custom level (.tbmap): app_map
 bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
                 bool hide = true);
 void hide_window();             // the launcher out of the way while the game shows (game_ended brings it back)
+void show_window();             // and back in front while the game runs on unseen (between battles)
 int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args); // exit code, -1 not run
 // a helper program in the background (the level editor's Python), no window: env adds "NAME=value" entries to the
 // launcher's environment, its output (stdout and stderr) goes to log, made anew. 0 if it could not start.

@@ -292,11 +292,13 @@ void platform_present_image(const u32* rgba, int w, int h, int stride, bool enab
 void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enabled);
 void platform_hold_frame();           // a frame that is not shown: the window keeps its picture
 void platform_show_window();          // a window created hidden (--background) comes up, in front
+void platform_hide_window();          // and goes away again (between battles: the launcher shows)
 // the launcher's ONLINE page (launcher_link.cpp): --background (no window and no sound until the match begins) and
 // --control PORT (the waiting room's state to the launcher, its commands back)
 void launcher_link_start(int argc, char** argv);
 bool launcher_background();
 void launcher_link_tick();            // every frame, game thread
+void launcher_link_input();           // every frame, before netplay_sync: the host's next battle in its own input
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
                                       // pacing, not counted); shot: saved as a screenshot (test harness)
 void platform_loading_sound(const s16* stereo, int frames); // fast loading: never through audible sound
@@ -408,7 +410,7 @@ int cd_map_pictures(const std::string& dir);    // --map-pictures: each map from
 int cd_editor_data(const std::string& dir);     // --editor-data: the disc's files the level editor reads
 void netplay_set_battle(const BattleSetup& b); // this machine's choice for a room it hosts (before START)
 BattleSetup netplay_battle();                  // the session's
-BattleSetup netplay_battle_pick();             // the launcher's last choice (the solo room's battle)
+BattleSetup netplay_battle_pick();             // this machine's choice (the solo room's battle, the host's next one)
 bool netplay_active();
 // the ping chip (display only): this machine's round trip to each other player of the session, in ms (-1 not
 // known: no answer yet, or an older build), renewed about once a second. via: 0 direct, 1 through the host,

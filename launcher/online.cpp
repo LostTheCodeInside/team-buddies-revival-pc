@@ -336,6 +336,9 @@ bool room_link_poll(RoomView& v) {
         else if (k == "start") r.can_start = i != 0;
         else if (k == "playing") r.playing = i != 0;
         else if (k == "solo") r.solo = i != 0;
+        else if (k == "battle") r.battle = i != 0;
+        else if (k == "between") r.between = i != 0;
+        else if (k == "players") r.players = i;
         else if (k == "slot") parse_list(val, r.slot);
         else if (k == "ping") parse_list(val, r.ping);
         else if (k == "names") { // hex of each nickname, comma-separated (a nickname may hold spaces)
