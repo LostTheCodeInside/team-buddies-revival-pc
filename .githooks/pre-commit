@@ -1,0 +1,5 @@
+#!/bin/sh
+# pre-commit: tools/check.sh fast on the staged files (seconds). Turned on once per clone:
+#   git config --local core.hooksPath .githooks
+set -eu
+CHECK_FILES=staged exec sh "$(git rev-parse --show-toplevel)/tools/check.sh" fast
