@@ -1,7 +1,8 @@
 #!/bin/sh
 # check.sh - the repository's checks, the same in the Git hooks and in CI; none of them needs the disc image.
 #   tools/check.sh fast   seconds: nothing from the game in the commit, shell and Python syntax, shader includes
-#                         made from the HLSL at hand (the pre-commit hook)
+#                         made from the HLSL at hand, the agent contract files (present, AGENTS.md under 4 KiB,
+#                         the paths they name exist) (the pre-commit hook)
 #   tools/check.sh full   fast, then every C++ source the Linux and macOS builds compile (recompiler, server, runtime
 #                         for the USA and the European build, launcher), syntax only and with warnings as errors
 #                         (the pre-push hook and CI), and the boundaries of tools/arch_policy.json (tools/check_arch.py,
@@ -67,6 +68,29 @@ for name in ("gpu", "present"):
             ok = False
 sys.exit(0 if ok else 1)
 EOF
+
+echo "=== agent contract (AGENTS.md, CONTEXT.md, CLAUDE.md)"
+for f in AGENTS.md CONTEXT.md CLAUDE.md; do [ -f "$f" ] || fail "$f is missing"; done
+if [ -f AGENTS.md ] && [ "$(wc -c < AGENTS.md)" -gt 4096 ]; then
+    fail "AGENTS.md is $(wc -c < AGENTS.md | tr -d ' ') bytes, over 4096: move area rules to docs/"
+fi
+grep -qx '@AGENTS.md' CLAUDE.md 2>/dev/null && grep -qx '@CONTEXT.md' CLAUDE.md || fail "CLAUDE.md must import @AGENTS.md and @CONTEXT.md"
+# every repository path the two files name in `backticks` must exist (folders end in /, no wildcards checked)
+"$PYTHON" - <<'PY' || fail "AGENTS.md / CONTEXT.md name paths that do not exist"
+import os, re, sys
+ok = True
+for doc in ("AGENTS.md", "CONTEXT.md"):
+    if not os.path.isfile(doc):
+        continue
+    for m in re.finditer(r"`([A-Za-z0-9_.][A-Za-z0-9_./-]*/[A-Za-z0-9_./-]*)`", open(doc, encoding="utf-8").read()):
+        path = m.group(1)
+        if path.startswith("generated") or "*" in path or path.startswith("./"):
+            continue
+        if not os.path.exists(path):
+            print("%s names %s, which does not exist" % (doc, path))
+            ok = False
+sys.exit(0 if ok else 1)
+PY
 
 if [ "$MODE" = fast ]; then
     [ "$FAILED" = 0 ] && echo "=== fast: ok" || echo "=== fast: FAILED"

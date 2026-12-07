@@ -83,7 +83,8 @@ are committed, so building needs no shader compiler.
 `tools/check.sh` runs without the disc image, on Linux and macOS:
 
 ```
-sh tools/check.sh fast   # seconds: nothing from the game in the repository, shell and Python syntax, shader includes up to date
+sh tools/check.sh fast   # seconds: nothing from the game in the repository, shell and Python syntax, shader includes up to date,
+                         # AGENTS.md / CONTEXT.md / CLAUDE.md present, AGENTS.md under 4 KiB, the paths they name exist
 sh tools/check.sh full   # fast, then every C++ source of the Linux and macOS builds, syntax only, warnings as errors
 ```
 
