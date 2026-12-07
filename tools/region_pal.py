@@ -291,9 +291,9 @@ def carry_immediates(img, ua, pa, frm, to, what):
             # numbers in `to` off the same base: shifted by the same amount (the six-player variants)
             if sext(iu) >= 256 or sext(iu) <= -256:
                 delta = sext(ip) - sext(iu)
-                def shift(m):
+                def shift(m):   # the immediate itself too, where `to` names it in another form than `from`
                     v = int(m.group(1))
-                    if abs(v - abs(sext(iu))) <= 8192 and v != abs(sext(iu)):
+                    if abs(v - abs(sext(iu))) <= 8192:
                         return f"{v + (delta if sext(iu) > 0 else -delta)}u"
                     return m.group(0)
                 to2 = re.sub(r"\b(\d+)u\b", shift, to2)

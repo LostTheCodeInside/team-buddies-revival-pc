@@ -19,8 +19,8 @@ static Patch k_patches[] = {
     {"ENG", 0x8006F7BCu, "+ 4u", "+ (g_six ? 6u : 4u)"},
     {"ENG", 0x8006FA40u, "+ 4u", "+ (g_six ? 6u : 4u)"},
     {"ENG", 0x8006FA80u, "+ 4u", "+ (g_six ? 6u : 4u)"},
-    {"ENG", 0x8006F7E8u, "- 11044u", "- (g_six ? 10588u : 20504u)"},
-    {"ENG", 0x8006F874u, "- 11044u", "- (g_six ? 10588u : 20504u)"},
+    {"ENG", 0x8006F7E8u, "- 11044u", "- (g_six ? 10588u : 11044u)"},
+    {"ENG", 0x8006F874u, "- 11044u", "- (g_six ? 10588u : 11044u)"},
     {"ENG", 0x8006F7ECu, "- 912u", "- (g_six ? 1368u : 912u)"},
     // CAPTURE: two neutral groups (six.cpp six_groups): the count the teams are set up with, the loop over the groups,
     // the units of the level kept (groups below this number), and the other kinds' entries of the groups left out
