@@ -16,7 +16,8 @@
 #include <cstring>
 #include <unordered_map>
 
-struct KnownGlyph { u64 hash; u8 w, h, style; }; // style: see HdGlyph; + 4 = a gradient font (entries 1..7 the fill)
+struct KnownGlyph { u64 hash; u8 w, h, style, code; }; // style: see HdGlyph; + 4 = a gradient font (entries 1..7 the fill);
+                                                       // code: the character (0: not known)
 static const KnownGlyph k_glyphs[] = {
 #include "glyph_hashes.inc"
 };
@@ -67,10 +68,10 @@ static bool two_tone(const HdGlyph& g) {
 }
 
 static int find(u16 texpage, u16 clut, int u0, int v0, int w, int h) {
-    static std::unordered_map<u64, u8> known; // hash -> style
+    static std::unordered_map<u64, const KnownGlyph*> known;
     static bool size_ok[HD_TEXT_MAX_W + 1][HD_TEXT_MAX_H + 1];
     if (known.empty())
-        for (const KnownGlyph& k : k_glyphs) { known[k.hash] = k.style; size_ok[k.w][k.h] = true; }
+        for (const KnownGlyph& k : k_glyphs) { known[k.hash] = &k; size_ok[k.w][k.h] = true; }
     if (w > HD_TEXT_MAX_W || h > HD_TEXT_MAX_H || !size_ok[w][h]) return -1; // cheap reject: most sprites and every polygon
     const u16* vram = gpu_vram();
     const int tx = (texpage & 0xF) * 64, ty = ((texpage >> 4) & 1) * 256;
@@ -91,8 +92,9 @@ static int find(u16 texpage, u16 clut, int u0, int v0, int w, int h) {
         }
     const auto kn = known.find(x);
     if (kn == known.end()) return -1;
-    g.style = kn->second & 3;
-    const bool grad = (kn->second & 4) != 0;
+    g.style = kn->second->style & 3;
+    g.code = kn->second->code;
+    const bool grad = (kn->second->style & 4) != 0;
     const int cx = (clut & 0x3F) * 16, cy = (clut >> 6) & 0x1FF;
     u64 key = x;
     for (int k = 0; k < 16; k++) {
@@ -182,4 +184,48 @@ void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh) {
             }
             rgba[(j * pitch + i) * 4 + 3] = pos;
         }
+}
+// ---------------------------------------------------------------- font = volter
+// The letter drawn in Volter-Bold instead: its cell in the glyph atlas ((w + 2 * HD_TEXT_PAD) x (h + 2 * HD_TEXT_PAD)
+// texels at HD_TEXT_K pixels each) filled on the CPU as ps_glyph would: coverage 1 the letter, 0 its rim (a 1-pixel
+// outline in the game's rim colour), opacity, fill (a gradient letter's inside: the letter) and the fill's position
+// (top to bottom). The font's capitals stand on the sprite's bottom, as tall as the game's letter (whole font pixels
+// of the cell where it fits, else as many as fit), centred across. Pixels hard-edged: the letters stay pixel art.
+static const VolterGlyph k_volter[] = {
+#include "volter_font.inc"
+};
+
+const VolterGlyph* volter_glyph(u8 code) {
+    for (const VolterGlyph& g : k_volter) if (g.code == code) return &g;
+    return nullptr;
+}
+
+bool hd_text_volter(const HdGlyph& g, u32* rgba, int cw, int ch) {
+    if (g_settings.font != 1) return false;
+    const VolterGlyph* v = volter_glyph(g.code);
+    if (!v) return false;
+    memset(rgba, 0, (size_t)cw * ch * 4);
+    // the font pixel, p tall and px wide (square on screen: a texel of a 640-wide mode is half as wide as tall): the
+    // capitals (7 rows), their outline and a row of air as tall as the letter, narrower where the game's letter is narrower
+    const DisplayInfo d = gpu_display();
+    const double sq = d.w > 0 && d.h > 0 ? std::clamp((d.w / 320.0) / (std::max(d.h, 200) / 240.0), 0.5, 3.0) : 1.0;
+    const int p = std::max(2, g.h * HD_TEXT_K / 10);
+    const double px = std::min(p * sq, (double)cw / (v->w + 2)); // a letter wider than the game's: narrower, as tall
+    const int base = (HD_TEXT_PAD + g.h) * HD_TEXT_K - p;     // the baseline row's top: one pixel of outline below it
+    const int left = (int)((cw - v->w * px) / 2);
+    auto on = [&](int r, int c) { return r >= 0 && r < VOLTER_ROWS && c >= 0 && c < v->w && (v->rows[r] >> c & 1); };
+    for (int y = 0; y < ch; y++)
+        for (int x = 0; x < cw; x++) {
+            const int r = (int)std::floor((double)(y - base) / p) + VOLTER_TOP, c = (int)std::floor((x - left) / px);
+            bool letter = on(r, c), rim = false;
+            for (int dy = -1; dy <= 1 && !letter; dy++)
+                for (int dx = -1; dx <= 1; dx++) rim |= on(r + dy, c + dx);
+            if (!letter && !rim) continue;
+            u8* t = (u8*)&rgba[(size_t)y * cw + x];
+            t[0] = letter ? 255 : 0; // coverage
+            t[1] = 255;              // opacity
+            t[2] = letter && g.fill ? 255 : 0;
+            t[3] = (u8)std::clamp((r - (VOLTER_TOP - 6)) * 255 / 6, 0, 255); // gradient: top to bottom
+        }
+    return true;
 }

@@ -99,6 +99,7 @@ void settings_load(const std::string& path) {
         s.texture_filter = v == "ai" ? TEX_AI : v == "xbr" ? TEX_XBR : v == "bilinear" || v == "true" || v == "1" || v == "yes" ? TEX_BILINEAR : TEX_NEAREST;
     }
     B("hd_text", s.hd_text);
+    if (kv.count("font")) s.font = kv["font"] == "game" ? 0 : 1;
     if (kv.count("fmv_filter")) { // off or sharp; anything else keeps the default
         if (kv["fmv_filter"] == "off") s.fmv_sharp = false;
         else if (kv["fmv_filter"] == "sharp") s.fmv_sharp = true;
@@ -223,6 +224,8 @@ bool settings_save(const std::string& path) {
         f << "ai_disk_cache_clear = " << b(s.ai_disk_cache_clear) << "\n";
         f << "; draw the game's letters from smooth high-resolution reconstructions (hardware renderer)\n";
         f << "hd_text = " << b(s.hd_text) << "\n";
+        f << "; font (with hd_text): volter (Volter-Bold, pixel art) or game (the game's own letters)\n";
+        f << "font = " << (s.font ? "volter" : "game") << "\n";
         f << "; movies (hardware renderer): sharp (block edges smoothed, scaled to the screen with sharp edges) or\n";
         f << "; off (as the original: scaled as they are)\n";
         f << "fmv_filter = " << (s.fmv_sharp ? "sharp" : "off") << "\n";

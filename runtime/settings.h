@@ -51,6 +51,7 @@ struct Settings {
     int aspect = ASPECT_16_9;  // 16:9 stretches; wide fills the window's shape; pixels = whole-number scaling
     bool bilinear = false;     // smooth output when upscaling the final image
     int texture_filter = TEX_NEAREST;
+    int font = 1;              // the game's letters: 0 = its own, 1 = Volter-Bold (with hd_text; hd_text.cpp)
     bool hd_text = true;       // the game's letters drawn from smooth high-resolution reconstructions (hardware renderer)
     bool fmv_sharp = true;     // fmv_filter = sharp: movies deblocked and scaled with sharp edges (hardware renderer)
     int xbr_cache_mb = 64;     // video memory for textures xBR redrew, kept instead of redrawn every frame; 0 = off

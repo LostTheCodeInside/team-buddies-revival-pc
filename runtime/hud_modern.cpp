@@ -7,7 +7,7 @@
 // digits, which icon) is drawn instead in an overlay over the picture (platform_common.h), like the FPS counter:
 // health above ammo in the bottom-left corner, the timer at the top, each number centred on its icon. The icons are
 // drawn here as 32 x 32 pixel art (the heart, the default ammo shell); an icon not known (other weapons) is the game's
-// own texels, at the same size. Digits: Volter-Bold (volter_digits.inc, licenses/Volter.txt), one font pixel two
+// own texels, at the same size. Digits: Volter-Bold (volter_font.inc, licenses/Volter.txt), one font pixel two
 // icon pixels, with a 1-pixel outline and a hard shadow like the icons'. Everything is drawn at a whole number of
 // window pixels per icon pixel, so nothing is filtered. Presentation only: nothing emulated reads any of this.
 #include "psx.h"
@@ -208,17 +208,10 @@ static const u32* art(int which) {
 }
 
 // ---------------------------------------------------------------- the digits
-struct VGlyph { char ch; int w; u8 rows[7]; };
-static const VGlyph k_volter[] = {
-#include "volter_digits.inc"
-};
-static const VGlyph* glyph(char c) {
-    for (const VGlyph& g : k_volter) if (g.ch == c) return &g;
-    return nullptr;
-}
+static const VolterGlyph* glyph(char c) { return volter_glyph((u8)c); }
 static int text_w(const std::string& s) {
     int w = 0;
-    for (char c : s) if (const VGlyph* g = glyph(c)) w += g->w;
+    for (char c : s) if (const VolterGlyph* g = glyph(c)) w += g->w;
     return w;
 }
 // the text's mask, 2 pixels of room on every side for the outline and the shadow (font pixels)
@@ -228,11 +221,11 @@ static void text_mask(const std::string& s, std::vector<u8>& m, int& w, int& h) 
     m.assign((size_t)w * h, 0);
     int x = 2;
     for (char c : s) {
-        const VGlyph* g = glyph(c);
+        const VolterGlyph* g = glyph(c);
         if (!g) continue;
-        for (int r = 0; r < 7; r++)
+        for (int r = 0; r < 7; r++) // the digits' rows: from the capitals' top to the baseline
             for (int i = 0; i < g->w; i++)
-                if (g->rows[r] >> i & 1) m[(size_t)(r + 2) * w + x + i] = 1;
+                if (g->rows[VOLTER_TOP - 6 + r] >> i & 1) m[(size_t)(r + 2) * w + x + i] = 1;
         x += g->w;
     }
 }

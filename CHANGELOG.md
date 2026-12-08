@@ -8,6 +8,7 @@
 - The battle HUD is smaller (HUD size in the launcher's Display tab, 75% by default), each piece in its corner.
 - Modern HUD: health and ammo stacked in the bottom-left corner and the timer at the top, redrawn as crisp pixel art
   with the Volter font (`hud_style = original` brings back the game's own).
+- The game's letters are drawn in the Volter pixel font, in menus and briefings too (`font = game` brings back its own).
 
 ## 0.11.0 - 2026-12-08
 

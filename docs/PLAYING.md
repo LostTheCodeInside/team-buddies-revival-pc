@@ -52,6 +52,7 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `xbr_cache_mb` | MB of video memory keeping what `xbr`/`ai` redrew (default `64`; `0` = off, `ai` works as `xbr`) |
 | `ai_disk_cache_mb` | MB of disk for the pictures `texture_filtering = ai` has redrawn, kept in `aicache\` so they show at once next time (default `-1` = no limit, it only stops when the disk has under 1 GB free; a number = at most that many MB; `0` = off). Deleting the folder is safe; the launcher's Graphics tab shows its size and empties it (Clear) |
 | `ai_disk_cache_clear` | `true`: the game empties `aicache\` once when it starts, then sets this back to `false` |
+| `font` | `volter` (default): the game's letters (menus, briefings, the HUD) drawn in the Volter-Bold pixel font, in the game's colours; `game`: its own letters (with `hd_text`, hardware renderer) |
 | `hd_text` | the game's letters and HUD numbers redrawn from smooth high-resolution reconstructions (default `true`; hardware renderer) |
 | `fmv_filter` | `sharp`: movies deblocked and scaled with sharp edges (default), or `off` (hardware renderer) |
 | `true_color` | render without the PS1's 15-bit dithering |

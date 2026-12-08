@@ -336,6 +336,11 @@ int icon_slot(InputDevice dev, IconId id);    // atlas slot, -1 = keep the game'
 u16 icon_sample_555(int slot, int u, int v, int w, int h);
 void icons_apply(GpuDrawState& ds, int u0, int v0, int w, int h); // sets ds.icon when the texels are a prompt
 // ------------------------------------------------------------------ HD text (hd_text.cpp)
+// Volter-Bold (hd_text.cpp, volter_font.inc): a glyph's rows of bits (bit 0 the leftmost pixel); row VOLTER_TOP is the
+// baseline row (capitals and digits are 7 rows tall, up to it), the two rows after it hang below
+const int VOLTER_TOP = 8, VOLTER_ROWS = VOLTER_TOP + 3;
+struct VolterGlyph { u8 code, w; u16 rows[VOLTER_ROWS]; };
+const VolterGlyph* volter_glyph(u8 code); // nullptr: the font has no such letter
 const int HD_TEXT_K = 12;   // reconstruction pixels per texel
 const int HD_TEXT_PAD = 1;  // texels of border around a letter's reconstruction
 const int HD_TEXT_MAX_W = 32, HD_TEXT_MAX_H = 24; // largest letter sprite, texels
@@ -343,6 +348,7 @@ struct HdGlyph {
     u8 w, h;                // texels
     u8 lo, hi;              // palette entries of the dark rim (coverage 0) and of the letter (coverage 1)
     u8 style;               // 0 anti-aliased letter (an even rim is drawn), 1 / 2 drawn outline 1 / 2 texels wide (kept)
+    u8 code = 0;            // the character (glyph_hashes.inc), 0: not known
     u8 fill, f0, f1;        // fill = 1: a gradient letter (font E) whose inside is drawn from palette entries f0..f1
     std::vector<u8> idx;    // w*h palette indices
     u16 pal[16];
@@ -352,6 +358,8 @@ void hd_text_vram_changed();
 const HdGlyph* hd_text_glyph(int id);
 // input of the GPU reconstruction: fw x fh pairs (opacity, coverage 0 rim .. 255 letter), rows pitch pairs apart
 void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh);
+// font = volter: the letter's atlas cell (cw x ch pixels, as ps_glyph writes it) in Volter-Bold; false = no such letter
+bool hd_text_volter(const HdGlyph& g, u32* rgba, int cw, int ch);
 bool gamepad_init();
 void gamepad_shutdown();
 int gamepad_poll(int first_player); // returns the InputDevice family used this frame, or -1
