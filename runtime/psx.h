@@ -314,6 +314,9 @@ bool hud_modern_on();
 // a HUD group of the frame (drawing area x, y, w, h; the display's width): true = it is the health, the ammo or the
 // timer, now drawn by hud_modern.cpp (the caller leaves its primitives out)
 bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+// the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
+// gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it
+bool hud_modern_margin(int area_w, int area_h, float& mx, float& my);
 void hud_modern_frame();              // a frame was shown: what its HUD groups said becomes what is drawn
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;

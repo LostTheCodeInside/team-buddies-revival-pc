@@ -273,6 +273,17 @@ static FpsOverlay s_ov[2];
 // the icon pixel's size in window pixels for a picture vh lines tall: about the game's own HUD at hud_scale
 static int unit(double vh) { return std::max(1, (int)std::lround(vh * std::clamp(g_settings.hud_scale, 50, 100) / 100.0 / 340)); }
 
+// the margin every HUD piece keeps from the picture's edges, in window pixels, as of the last overlay drawn
+static int s_margin = 0;
+static double s_vw = 0, s_vh = 0;
+
+bool hud_modern_margin(int area_w, int area_h, float& mx, float& my) {
+    if (!hud_modern_on() || s_margin <= 0 || s_vw <= 0 || s_vh <= 0) return false;
+    mx = (float)(s_margin * area_w / s_vw); // VRAM pixels, as the picture shows the drawing area
+    my = (float)(s_margin * area_h / s_vh);
+    return true;
+}
+
 int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
     int n = 0;
     if (!hud_modern_on() || ww <= 0 || wh <= 0) return 0;
@@ -282,6 +293,9 @@ int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
     picture_size(ww, wh, 240, vw, vh);
     const int px0 = (int)std::floor((ww - vw) / 2), py0 = (int)std::floor((wh - vh) / 2);
     const int k = unit(vh), f = 2 * k, icon = 32 * k, margin = 12 * k, gap = 2 * k;
+    s_margin = margin;
+    s_vw = vw;
+    s_vh = vh;
     static int last_k = -1, last_ww = -1, last_wh = -1;
     if (k != last_k || ww != last_ww || wh != last_wh) { s_changed = true; last_k = k; last_ww = ww; last_wh = wh; }
     if (s_changed) {
@@ -317,8 +331,10 @@ int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
         s_ov[1].version++;
     }
     if ((s_shown[P_HEALTH].on || s_shown[P_AMMO].on) && s_left.w > 0 && s_left.h > 0) {
-        s_ov[0].x = px0 + margin;
-        s_ov[0].y = py0 + (int)vh - margin - s_left.h;
+        // the icons' art leaves 4 pixels clear on the left and 3 (with the shadow's 2) below: the visible edges sit
+        // at the margin, like the game's pieces gpu.cpp moves there (hud_modern_margin)
+        s_ov[0].x = px0 + margin - 4 * k;
+        s_ov[0].y = py0 + (int)vh - margin - s_left.h + 3 * k;
         out[n++] = &s_ov[0];
     }
     if (s_shown[P_TIMER].on && s_top.w > 0) {

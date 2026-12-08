@@ -288,6 +288,44 @@ static void w2_emit(const W2Prim& p) {
     }
 }
 
+// hud_style = modern: per corner or edge of the drawing area, the pivots that put the largest HUD group anchored there
+// (the radar, the buddies' pods) at the modern HUD's margin from the edges; the other groups there (the radar's
+// marks) move with it. Groups taken by hud_modern.cpp count too: harmless, they are not drawn.
+struct W2Corner { float px, py, cx, cy; int area; };
+static std::vector<W2Corner> s_w2_corners;
+
+static void w2_anchor(const W2Group& gr, float left, float w, float top, float h, float& pivot, float& pivoty) {
+    const float mid = (gr.x0 + gr.x1 + 1) * 0.5f, midy = (gr.y0 + gr.y1 + 1) * 0.5f;
+    pivot = mid - left < w / 3 ? left : mid - left > w * 2 / 3 ? left + w : left + w / 2;
+    pivoty = midy - top < h / 3 ? top : midy - top > h * 2 / 3 ? top + h : top + h / 2;
+}
+
+static void w2_corners(float left, float w, float top, float h, float kx, float ky) {
+    s_w2_corners.clear();
+    float mx, my;
+    if (!hud_modern_on() || !hud_modern_margin((int)w, (int)h, mx, my)) return;
+    for (const W2Group& gr : s_w2g) {
+        if ((gr.x1 - gr.x0 + 1) * 5 >= w * 3) continue; // wide: drawn as it is
+        float px, py;
+        w2_anchor(gr, left, w, top, h, px, py);
+        const int area = (gr.x1 - gr.x0 + 1) * (gr.y1 - gr.y0 + 1);
+        float cx = px, cy = py;
+        if (kx < 0.999f && px == left) cx = (left + mx - gr.x0 * kx) / (1 - kx);
+        if (kx < 0.999f && px == left + w) cx = (left + w - mx - (gr.x1 + 1) * kx) / (1 - kx);
+        if (ky < 0.999f && py == top) cy = (top + my - gr.y0 * ky) / (1 - ky);
+        if (ky < 0.999f && py == top + h) cy = (top + h - my - (gr.y1 + 1) * ky) / (1 - ky);
+        W2Corner* c = nullptr;
+        for (W2Corner& e : s_w2_corners) if (e.px == px && e.py == py) c = &e;
+        if (!c) { s_w2_corners.push_back({px, py, cx, cy, area}); continue; }
+        if (area > c->area) { c->cx = cx; c->cy = cy; c->area = area; }
+    }
+}
+
+static void w2_corner_pivots(float px, float py, float kx, float ky, float& cx, float& cy) {
+    for (const W2Corner& e : s_w2_corners)
+        if (e.px == px && e.py == py) { if (kx < 0.999f) cx = e.cx; if (ky < 0.999f) cy = e.cy; return; }
+}
+
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool world) {
     if (s_w2.empty()) return;
@@ -295,6 +333,7 @@ static void w2_flush(bool world) {
     const GpuDrawState& a = s_w2[0].ds; // one drawing area for all of them
     const float left = a.clip_x1, w = (float)(a.clip_x2 - a.clip_x1 + 1);
     const float top = a.clip_y1, h = (float)(a.clip_y2 - a.clip_y1 + 1);
+    if (!world) w2_corners(left, w, top, h, k * hs, hs);
     for (size_t g = 0; g < s_w2g.size(); g++) {
         const W2Group& gr = s_w2g[g];
         const size_t end = g + 1 < s_w2g.size() ? s_w2g[g + 1].first : s_w2.size();
@@ -330,14 +369,19 @@ static void w2_flush(bool world) {
             }
             if (hud_modern_take(hp.data(), (int)hp.size(), a.clip_x1, a.clip_y1, (int)w, (int)h, gpu_display().w)) continue;
         }
+        // hud_style = modern: a piece the game draws itself in a corner or at an edge keeps the modern HUD's margin
+        // there (w2_corners: every group of that corner moved alike)
+        const float kx = k * hs;
+        float cx = pivot, cy = pivoty;
+        if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (!wide) {
-                p.ds.w2k = world ? k : k * hs;
-                p.ds.w2c = pivot;
+                p.ds.w2k = world ? k : kx;
+                p.ds.w2c = world ? pivot : cx;
                 if (!world) {
                     p.ds.w2ky = hs;
-                    p.ds.w2cy = pivoty;
+                    p.ds.w2cy = cy;
                 }
             }
             w2_emit(p);
