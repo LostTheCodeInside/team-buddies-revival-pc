@@ -2,8 +2,10 @@
 // Drawing is delegated to a Renderer (software reference or Direct3D 11 with upscaling).
 #include "psx.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 
 static u16* s_vram;           // CPU-visible copy of VRAM (1024x512, 15-bit)
 Renderer* g_renderer;
@@ -327,6 +329,95 @@ static void w2_corner_pivots(float px, float py, float kx, float ky, float& cx, 
         if (e.px == px && e.py == py) { if (kx < 0.999f) cx = e.cx; if (ky < 0.999f) cy = e.cy; return; }
 }
 
+// hud_style = modern: the 2-player radar's dark disc, which the game draws as four quarters of a 64 x 64 texture with a
+// blurred edge, is drawn instead as a fan of see-through triangles in the texture's own colour and blend, between
+// sub-pixel points of the ellipse the quarters fill: a sharp edge at any resolution. Only what is drawn changes.
+static size_t s_w2_disc_first;
+static float s_w2_disc[4];      // the disc's box: x0, y0, x1, y1 (VRAM pixels)
+static u32 s_w2_disc_rgb;       // its colour (a GP0 colour), semi: s_w2_disc_semi
+static bool s_w2_disc_semi;
+
+static bool w2_radar_quad(const W2Prim& p) {
+    if (p.kind != W2_POLY || p.n != 4 || !(p.flags & PF_TEXTURED) || !(p.flags & PF_SEMI)) return false;
+    int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
+    for (int k = 0; k < 4; k++) {
+        u0 = std::min<int>(u0, p.v[k].u); u1 = std::max<int>(u1, p.v[k].u);
+        v0 = std::min<int>(v0, p.v[k].v); v1 = std::max<int>(v1, p.v[k].v);
+    }
+    return u1 - u0 + 1 == 64 && v1 - v0 + 1 == 64;
+}
+
+static u16 w2_texel(const GpuDrawState& ds, int u, int v) {
+    const u16* vram = gpu_vram();
+    const int tx = (ds.texpage & 0xF) * 64, ty = ((ds.texpage >> 4) & 1) * 256, depth = (ds.texpage >> 7) & 3;
+    const int cx = (ds.clut & 0x3F) * 16, cy = (ds.clut >> 6) & 0x1FF;
+    u &= 255;
+    v &= 255;
+    const int row = ((ty + v) & 511) * 1024;
+    if (depth == 0) return vram[cy * 1024 + ((cx + ((vram[row + ((tx + u / 4) & 1023)] >> ((u & 3) * 4)) & 0xF)) & 1023)];
+    if (depth == 1) return vram[cy * 1024 + ((cx + ((vram[row + ((tx + u / 2) & 1023)] >> ((u & 1) * 8)) & 0xFF)) & 1023)];
+    return vram[row + ((tx + u) & 1023)];
+}
+
+// the group [first, end) holds the radar's four quarters: their box and colour noted (s_w2_disc_*)
+static bool w2_radar_disc(size_t first, size_t end) {
+    int n = 0;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (size_t i = first; i < end; i++) {
+        const W2Prim& p = s_w2[i];
+        if (!w2_radar_quad(p)) continue;
+        if (!n++) s_w2_disc_first = i;
+        for (int k = 0; k < 4; k++) {
+            x0 = std::min(x0, (float)p.v[k].x); x1 = std::max(x1, (float)p.v[k].x);
+            y0 = std::min(y0, (float)p.v[k].y); y1 = std::max(y1, (float)p.v[k].y);
+        }
+    }
+    if (n != 4 || x1 - x0 < 16 || y1 - y0 < 8) return false;
+    // the colour: the texture's most common opaque texel (the disc's inside), as the quad's colour tints it
+    const W2Prim& q = s_w2[s_w2_disc_first];
+    int u0 = 255, v0 = 255;
+    for (int k = 0; k < 4; k++) { u0 = std::min<int>(u0, q.v[k].u); v0 = std::min<int>(v0, q.v[k].v); }
+    std::unordered_map<u16, int> count;
+    for (int j = 0; j < 64; j += 2)
+        for (int i = 0; i < 64; i += 2)
+            if (const u16 t = w2_texel(q.ds, u0 + i, v0 + j)) count[t]++;
+    if (count.empty()) return false;
+    u16 t = 0;
+    int best = 0;
+    for (const auto& c : count) if (c.second > best) { best = c.second; t = c.first; }
+    const bool raw = (q.flags & PF_RAW) != 0;
+    auto ch = [&](int v, u8 m) { return std::min(255, raw ? v * 255 / 31 : v * 255 / 31 * m / 128); };
+    s_w2_disc_rgb = (u32)ch(t & 31, q.v[0].r) | (u32)ch((t >> 5) & 31, q.v[0].g) << 8 | (u32)ch((t >> 10) & 31, q.v[0].b) << 16;
+    s_w2_disc_semi = (t & 0x8000) != 0;
+    s_w2_disc[0] = x0; s_w2_disc[1] = y0; s_w2_disc[2] = x1; s_w2_disc[3] = y1;
+    return true;
+}
+
+static void w2_emit_disc(const GpuDrawState& ds0) {
+    const int N = 96;
+    const float mx = (s_w2_disc[0] + s_w2_disc[2]) / 2, my = (s_w2_disc[1] + s_w2_disc[3]) / 2;
+    const float rx = (s_w2_disc[2] - s_w2_disc[0]) / 2 - 0.5f, ry = (s_w2_disc[3] - s_w2_disc[1]) / 2 - 0.25f;
+    GpuDrawState ds = ds0;
+    ds.dither = false;
+    auto vert = [&](float x, float y) {
+        Vertex v;
+        v.x = (s32)std::floor(x);
+        v.y = (s32)std::floor(y);
+        v.px = x - v.x;
+        v.py = y - v.y;
+        v.r = (u8)s_w2_disc_rgb; v.g = (u8)(s_w2_disc_rgb >> 8); v.b = (u8)(s_w2_disc_rgb >> 16);
+        v.u = v.v = 0;
+        return v;
+    };
+    const Vertex mid = vert(mx, my);
+    for (int i = 0; i < N; i++) {
+        const float a = 6.2831853f * i / N, b = 6.2831853f * (i + 1) / N;
+        W2Prim t = {W2_POLY, 3, false, false, s_w2_disc_semi ? PF_SEMI : 0,
+                    {mid, vert(mx + rx * cosf(a), my + ry * sinf(a)), vert(mx + rx * cosf(b), my + ry * sinf(b))}, 0, 0, 0, ds};
+        w2_emit(t);
+    }
+}
+
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool world) {
     if (s_w2.empty()) return;
@@ -376,6 +467,7 @@ static void w2_flush(bool world) {
         const float kx = k * hs;
         float cx = pivot, cy = pivoty;
         if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
+        const bool disc = !world && !wide && hud_modern_on() && w2_radar_disc(gr.first, end);
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (!wide) {
@@ -385,6 +477,10 @@ static void w2_flush(bool world) {
                     p.ds.w2ky = hs;
                     p.ds.w2cy = cy;
                 }
+            }
+            if (disc && w2_radar_quad(p)) { // the radar's disc: drawn once, smooth, in place of its four quarters
+                if (i == s_w2_disc_first) w2_emit_disc(p.ds);
+                continue;
             }
             w2_emit(p);
         }
