@@ -1113,10 +1113,18 @@ static u8 stat() {
     return s;
 }
 
-// a custom level's sectors (past the disc) come 4 times as fast: a level of several MB loads in a few seconds
+// Sectors that only fill the game's memory come FAST_READ times as fast as the drive's speed: a ReadN (not ReadS, the
+// movies) with no XA sound in the stream (mode bit 0x40: the music plays at its own pace), and every sector of a custom
+// level (past the disc). The game's loads take a fraction of the time, in emulated frames too, so also without
+// fast_loading and online. The drive waits for the game when it has not taken them (ev_read): none is lost.
+static const u64 FAST_READ = 8;
+static bool s_read_n;   // the read under way is a ReadN
+static bool fast_sector() {
+    return (s_read_n && !(s_mode & 0x40)) || (s_pack_pick.load(std::memory_order_relaxed) && s_pos >= s_pack_lba);
+}
 static u64 sector_period() {
     const u64 p = (s_mode & 0x80) ? CPU_HZ / 150 : CPU_HZ / 75;
-    return s_pack_pick.load(std::memory_order_relaxed) && s_pos >= s_pack_lba ? p / 4 : p;
+    return s_reading && fast_sector() ? p / FAST_READ : p;
 }
 
 // ---------------------------------------------------------------- sector reading
@@ -1131,10 +1139,9 @@ static int track_of(u32 lba) {
 static void ev_read(int) {
     if (!s_reading && !s_playing) return;
     sched_set(EV_CDROM_READ, sector_period(), ev_read);
-    // a custom level's sectors come 4 times as fast (sector_period): when the game has not taken the 8 the drive
-    // holds, the drive waits for it instead of losing one, else the game finds its level wrong and reads it again,
-    // over and over on a busy machine
-    if (!s_playing && s_pack_pick.load(std::memory_order_relaxed) && s_pos >= s_pack_lba) {
+    // a fast sector (sector_period): when the game has not taken the 8 the drive holds, the drive waits for it instead
+    // of losing one, else the game finds what it read wrong and reads it again, over and over on a busy machine
+    if (!s_playing && fast_sector()) {
         int held = 0;
         for (auto& q : s_queue) if (q.type == 1) held++;
         if (held >= 8) return;
@@ -1239,6 +1246,7 @@ static void command(u8 cmd) {
     }
     case 0x04: case 0x05: push_int(3, {stat()}, ACK); break;
     case 0x06: case 0x1B: // ReadN / ReadS
+        s_read_n = cmd == 0x06;
         start_reading();
         push_int(3, {stat()}, ACK);
         break;
