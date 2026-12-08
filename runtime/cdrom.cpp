@@ -484,6 +484,11 @@ static void cd_packs() {
 // ---- online (netplay.cpp): the host's custom level travels to the players, and a session sees that one alone
 u64 cd_pack_hash(u32 file) { const Pack* p = pack_of(file); return p ? p->map.hash : 0; }
 u32 cd_session_pack_file() { return EXTRA_FILE + s_extras; }
+int cd_pack_file_by_id(const std::string& id) {
+    for (u32 i = 0; i < s_view.size(); i++)
+        if (s_packs[s_view[i]].map.id == id) return (int)(EXTRA_FILE + s_extras + i);
+    return -1;
+}
 // the package at a BATTLE SELECT file: its base map, its modes (tbmap::Mode bits, 0 all) and name; false none
 bool cd_pack_info(u32 file, u32& base, u32& modes, std::string& name) {
     const Pack* p = pack_of(file);

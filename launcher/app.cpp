@@ -573,7 +573,8 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
     ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, // the host's battle
-    ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_MAPS_ROW = 870, // + 2 * row (+1: confirm) the Remove buttons
+    ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_QB_MAP, ID_QB_TYPE, ID_QB_CPUS, ID_QB_PLAY,
+    ID_MAPS_ROW = 870, // + 3 * row: Remove, its confirmation, Play
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
 };
 
@@ -1864,6 +1865,13 @@ struct MapRow {
     int pictures = 0;
 };
 static std::vector<MapRow> s_maps;
+static int s_qb_map = 0, s_qb_type = 0, s_qb_cpus = 0;   // the Quick battle's choices (indexes into their lists)
+
+// A quick battle against the computer: the game starts straight in it (--battle-now, runtime/online_menu.cpp)
+static void quick_battle(const std::string& map, int type, int cpus) {
+    start({"--battle-now", "map=" + map, "type=" + (type < 0 ? std::string("auto") : std::to_string(type)),
+           "cpus=" + (cpus < 0 ? std::string("auto") : std::to_string(cpus))});
+}
 static int s_maps_confirm = -1;   // the row whose Remove waits for its second click
 static float s_maps_scroll = 0;
 
@@ -1950,7 +1958,7 @@ void app_map_chosen(const std::wstring& path) {
 
 static void page_maps() {
     using namespace ui;
-    page_header(L"Maps", L"Custom levels (.tbmap). They show in BATTLE SELECT after the game's maps.");
+    page_header(L"Maps", L"Custom levels (.tbmap): in BATTLE SELECT after the game's maps, or right here.");
     const float x = content_x(), w = content_w();
     float bx = x;
     const std::wstring add = L"Add from file", folder = L"Open folder";
@@ -1961,7 +1969,27 @@ static void page_maps() {
         plat::make_dirs(maps_dir());
         plat::open_folder(maps_dir());
     }
-    const Rc view = {x, 180, w, H - kFooterH - 180 - 16};
+    // Quick battle: a map (the game's battle maps, then the custom levels), the battle type, the computer teams
+    const Rc qc = {x, 176, w, 92};
+    fill(qc, col::surface_container, 16);
+    text(L"QUICK BATTLE AGAINST THE COMPUTER", {qc.x + 20, qc.y + 14, qc.w - 40, 18}, F_LABEL_SMALL, col::tertiary);
+    std::vector<std::wstring> maps;
+    std::vector<std::string> map_args;
+    for (const auto& n : kMapNames)
+        { maps.push_back(n.name); map_args.push_back(std::to_string(n.map)); }
+    for (const MapRow& m : s_maps)
+        if (m.ok) { maps.push_back(m.name); map_args.push_back(plat::to_utf8(m.id)); }
+    static const std::vector<std::wstring> types = {L"Any battle", L"Death Match", L"Bomb Ball", L"Domination", L"Capture"};
+    static const std::vector<std::wstring> cpus = {L"Full map", L"1 computer team", L"2 computer teams", L"3 computer teams"};
+    s_qb_map = std::clamp(s_qb_map, 0, (int)maps.size() - 1);
+    const float dy = qc.y + 40, dw = (qc.w - 40 - 140 - 36) / 3;
+    dropdown(ID_QB_MAP, {qc.x + 20, dy, dw * 1.3f, 40}, maps, s_qb_map);
+    dropdown(ID_QB_TYPE, {qc.x + 32 + dw * 1.3f, dy, dw * 0.85f, 40}, types, s_qb_type);
+    dropdown(ID_QB_CPUS, {qc.x + 44 + dw * 2.15f, dy, dw * 0.85f, 40}, cpus, s_qb_cpus);
+    if (button_filled(ID_QB_PLAY, {qc.r() - 20 - 140, dy, 140, 40}, L"Play", ic::play, !s_game))
+        quick_battle(map_args[s_qb_map], s_qb_type - 1, s_qb_cpus ? s_qb_cpus : -1);
+
+    const Rc view = {x, 284, w, H - kFooterH - 284 - 16};
     if (s_maps.empty()) {
         text(L"No custom maps yet. Add a .tbmap file, or make one in the level editor (Export .tbmap).",
              {x, view.y + 8, w, 48}, F_BODY, col::on_surface_variant, A_LEFT, true);
@@ -1984,11 +2012,15 @@ static void page_maps() {
                                          : L"Left out by the game: " + m.err;
         const bool confirm = s_maps_confirm == (int)i;
         const std::wstring rm = confirm ? L"Remove for good" : L"Remove";
-        const float rw = text_width(rm, F_LABEL) + 48;
-        text(title, {r.x + 20, r.y + 12, r.w - rw - 52, 24}, F_TITLE, col::on_surface);
-        text(detail, {r.x + 20, r.y + 38, r.w - rw - 52, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
+        const float rw = text_width(rm, F_LABEL) + 48, pw = m.ok ? 112 : 0;
+        text(title, {r.x + 20, r.y + 12, r.w - rw - pw - 60, 24}, F_TITLE, col::on_surface);
+        text(detail, {r.x + 20, r.y + 38, r.w - rw - pw - 60, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
         const Rc b = {r.x + r.w - rw - 16, r.y + (r.h - 40) / 2, rw, 40};
-        if (confirm ? button_tonal(ID_MAPS_ROW + 2 * (int)i + 1, b, rm) : button_text(ID_MAPS_ROW + 2 * (int)i, b, rm)) {
+        if (m.ok && button_tonal(ID_MAPS_ROW + 3 * (int)i + 2, {b.x - pw - 8, b.y, pw, 40}, L"Play", ic::play, !s_game)) {
+            quick_battle(plat::to_utf8(m.id), -1, -1); // against the computer, as many teams as the level holds
+            break;
+        }
+        if (confirm ? button_tonal(ID_MAPS_ROW + 3 * (int)i + 1, b, rm) : button_text(ID_MAPS_ROW + 3 * (int)i, b, rm)) {
             if (!confirm) s_maps_confirm = (int)i;
             else {
                 const std::wstring name = m.name;

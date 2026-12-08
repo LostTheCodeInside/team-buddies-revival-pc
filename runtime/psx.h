@@ -395,6 +395,13 @@ void netplay_ids(const std::vector<u8>& exe, u64& build, u64& disc); // what the
 // the battle a session starts with (the launcher's ONLINE page: the host picks it before START, every game gets it
 // with START): BATTLE SELECT's rows as the game keeps them (online_menu.cpp BS_*); on = 0: picked in BATTLE SELECT
 struct BattleSetup { u8 on = 0, type = 0, map = 0, limit = 1, toys = 0; };
+// --battle-now (online_menu.cpp): from the start straight into a battle against computer teams, as the launcher's
+// Quick battle asks: map = BATTLE SELECT's map, or map_id a custom level's id (cdrom.cpp); type 0-3 (Death Match,
+// Bomb Ball, Domination, Capture), -1 the first the map has; cpus 1-3, -1 as many as the map holds
+struct QuickBattle { bool on = false; int map = 0, type = -1, cpus = -1, limit = 1, toys = 0; std::string map_id; };
+extern QuickBattle g_quick;
+bool quick_battle_args(int argc, char** argv); // true when the command line asks for one (g_quick set)
+int cd_pack_file_by_id(const std::string& id);   // BATTLE SELECT's file of the custom level with this id, -1 none
 void netplay_set_battle(const BattleSetup& b); // this machine's choice for a room it hosts (before START)
 BattleSetup netplay_battle();                  // the session's
 bool netplay_active();
