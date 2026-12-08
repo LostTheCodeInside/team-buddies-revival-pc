@@ -32,18 +32,18 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | Key | Values |
 |---|---|
 | `renderer` | `hardware` (upscaled: Direct3D 11 on Windows, Vulkan on Linux and macOS) or `software` (original 1x) |
-| `resolution_scale` | 1–8 (internal resolution multiplier; above the window's size it is averaged down, like supersampling), or `screen`: the smallest that fills the picture on your screen (in a window, the window's, as it resizes) |
+| `resolution_scale` | 1–8 (internal resolution multiplier; above the window's size it is averaged down, like supersampling), or `screen` (default): the smallest that fills the picture on your screen (in a window, the window's, as it resizes) |
 | `anti_aliasing` | `off`, `fxaa`, `msaa2x`/`4x`/`8x` (polygon edges), `ssaa2x`/`4x`/`8x` (edges and textures) (hardware renderer, F1) |
 | `display` | `window`, `borderless`, `fullscreen` (exclusive) |
-| `window_width`, `window_height` | window size for `display = window` |
+| `window_width`, `window_height` | window size for `display = window` (default 1600 × 900; a window larger than the screen opens smaller, in the same shape) |
 | `fullscreen_resolution` | `desktop` or `WIDTHxHEIGHT` (e.g. `1920x1080`): the screen's mode for `display = fullscreen`, at the desktop's refresh rate when the monitor has it at that size; a size the monitor lacks keeps the desktop's |
 | `vsync` | `true` / `false` (always on under macOS) |
 | `show_fps` | `true` / `false`: an FPS counter in the top-left corner (Shift+F10), one small line like `VULKAN 144FPS 6.94MS RAM 718MB`: what draws the picture (`DX11`, `VULKAN` or `SOFTWARE`), the frames shown per second (in-between frames included), the time one frame takes and the game's memory; `GPU` (its time for a frame) and `VRAM` where the system reports them |
 | `show_ping` | `true` / `false`: online, the other players' ping in the top-right corner (see Online play) |
 | `frame_rate` | `original` (gameplay runs at 30), a rate such as `60`, `120`, `144`, `240` (up to 500), or `monitor` (its refresh rate): in-between frames are drawn, the game keeps its speed; with `vsync` at most the monitor's rate (hardware renderer, F10) |
 | `frame_rate_low_latency` | `true`: with in-between frames, the picture one refresh less behind (default `false`) |
-| `aspect` | `4:3`, `16:9`, `wide` (the window's shape), `stretch`, `pixels` (whole-number scaling) |
-| `widescreen_hack` | widens the 3D view (to 16:9, or to the window's shape with `aspect = wide`); use it with `aspect = 16:9` or `wide`: with `stretch` in a 4:3 window the 3D looks squeezed |
+| `aspect` | `4:3`, `16:9` (default), `wide` (the window's shape), `stretch`, `pixels` (whole-number scaling) |
+| `widescreen_hack` | widens the 3D view (to 16:9, or to the window's shape with `aspect = wide`); use it with `aspect = 16:9` or `wide`: with `stretch` in a 4:3 window the 3D looks squeezed (default `true`; the HUD stays in the screen's corners, see `widescreen_2d`) |
 | `widescreen_2d` | with `widescreen_hack`: screens without 3D stay 4:3, the HUD keeps its width (default `true`) |
 | `pgxp` | steadier 3D: corners between pixels, textures in perspective (default `true`; hardware renderer) |
 | `texture_filtering` | `off` (original texels), `bilinear` (small sprites such as text stay sharp), `xbr` (pixel art redrawn with smooth edges; heavy above 4x resolution), `ai` (`xbr`, and menus, pictures and sprites redrawn by a small neural network on the CPU; `xbr` until each one is ready) (F7) |

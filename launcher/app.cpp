@@ -1259,7 +1259,7 @@ static void page_settings() {
         }
         if (toggle(ID_WIDESCREEN,
                    row(4, L"Widescreen",
-                       L"A wider 3D view (F4). The HUD stretches and things can pop in at the edges.", 52),
+                       L"A wider 3D view (F4). The HUD stays in the corners; things can pop in at the edges.", 52),
                    s.widescreen))
             save();
 #ifdef __APPLE__ // always on (settings_vsync): shown switched on and locked, the ini value stays as it is

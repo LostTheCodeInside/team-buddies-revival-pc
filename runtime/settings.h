@@ -31,9 +31,9 @@ struct Bindings {
 struct Settings {
     std::string disc;          // path to the .cue (or .bin)
     int renderer = 1;          // 0 = software, 1 = hardware (Direct3D 11)
-    int scale = 3;             // internal resolution multiplier for the hardware renderer (1-8), or SCALE_SCREEN:
-                               // the smallest that fills the picture on screen
-    int window_w = 1280, window_h = 960;
+    int scale = SCALE_SCREEN;  // internal resolution multiplier for the hardware renderer (1-8), or SCALE_SCREEN:
+                               // the smallest that fills the picture on screen (sharp HUD at any window size)
+    int window_w = 1600, window_h = 900; // 16:9; a window larger than the screen opens smaller, same shape
     int display = DISPLAY_WINDOW;
     int fullscreen_w = 0, fullscreen_h = 0; // display = fullscreen: the screen's mode; 0 = the desktop's own
     bool vsync = true;
@@ -43,10 +43,10 @@ struct Settings {
                                // FRAME_RATE_MONITOR = the monitor's refresh rate (hardware renderer)
     bool frame_low_latency = false; // with in-between frames: one vblank less behind (interp.cpp pick); ini only
     int anti_aliasing = AA_OFF;
-    bool widescreen = false;   // GTE widescreen hack
+    bool widescreen = true;    // GTE widescreen hack (16:9 out of the box; the HUD stays in the corners: widescreen_2d)
     bool widescreen_2d = true; // with it: frames without 3D at 4:3, the HUD at its proper width (gpu.cpp)
     bool pgxp = true;          // steadier 3D: sub-pixel vertices, perspective-correct textures (gte.cpp, gpu.cpp)
-    int aspect = ASPECT_4_3;   // 16:9 stretches; wide fills the window's shape; pixels = whole-number scaling
+    int aspect = ASPECT_16_9;  // 16:9 stretches; wide fills the window's shape; pixels = whole-number scaling
     bool bilinear = false;     // smooth output when upscaling the final image
     int texture_filter = TEX_NEAREST;
     bool hd_text = true;       // the game's letters drawn from smooth high-resolution reconstructions (hardware renderer)
