@@ -26,6 +26,11 @@
 - Texture pictures (hardware renderer): PNGs drawn in place of the game's textures at any resolution, from the
   `textures` folder next to the game or from a custom level's `.tbmap`; `TB_TEXTURE_DUMP` writes the textures drawn
   as PNGs named for them. See `docs/CUSTOM_LEVELS.md`.
+- Custom levels, format 2: a `.tbmap` can have battles of its own (types, up to 6 players, the rules of any of the
+  game's battles or a mission script of its own), unit stats, its 6 crates, one of the game's 8 battle tracks and its
+  own loading picture; see `docs/TBMAP_FORMAT.md`.
+- The launcher's solo room and `--battle-now` now start Capture, Domination and Bomb Ball battles too (the battle
+  type's help screen no longer waits for a button).
 - Level editor in the launcher (Editor page): Open downloads the editor the first time (its own release, with a Python
   of its own: nothing to install), has the game copy the disc's levels for it (`--editor-data`, European disc), and
   opens it in the browser; its Export .tbmap puts the level straight into the Maps page. Edit next to a custom level

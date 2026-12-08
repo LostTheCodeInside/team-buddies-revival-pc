@@ -79,6 +79,7 @@ u16 r16(u32 a) { u16 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~1u)), 2); return v;
 u8 r8(u32 a) { return g_ram[a & RAM_MASK]; }
 void w32(u32 a, u32 v) { memcpy(g_ram + (a & (RAM_MASK & ~3u)), &v, 4); }
 void w16(u32 a, u16 v) { memcpy(g_ram + (a & (RAM_MASK & ~1u)), &v, 2); }
+void w8(u32 a, u8 v) { g_ram[a & RAM_MASK] = v; }
 bool ram_ptr(u32 a) { return (a >> 24) == 0x80 || (a >> 24) == 0x00; }
 u32 xy(int x, int y) { return (u32)(u16)y << 16 | (u16)x; }
 
@@ -898,6 +899,9 @@ const u32 TS_CURSOR = ra(0x800CF380u), TS_EDIT = ra(0x800CF384u);
 const u32 BS_TYPE = ra(0x800CD1D8u), BS_MAP = ra(0x800CF392u), BS_LIMIT = ra(0x800CF394u), BS_TOYS = ra(0x800CF398u), BS_OPT = ra(0x800CF39Au);
 const u32 BS_COUNTDOWN = ra(0x800CD558u);  // s16, -1 until the battle is started
 const u32 BS_GHOSTS = ra(0x800CF396u);     // s16, the GHOSTS row (Death Match)
+// MNU 800C1F54, START on a battle other than Death Match: per map (by its number, a custom level's base map) a byte
+// that is not 0 shows that battle type's help first and waits for a button (the first time); 0 starts the battle
+const u32 BS_HELP = ra(0x800CD124u);
 const u32 GHOSTS = ra(0x8004AA6Cu);        // the battle's GHOSTS: the game's START sets it from the row, BATTLE SELECT opens with it
 const u32 STR_START = 780, STR_CONTINUE = 868; // with STR_SELECT: the screens' button lines, byte offsets into the game's text
 const u32 TEXT_AT = HOME_FN + 0x40;   // other words for them for the frame, in code the port does not run from memory
@@ -1128,7 +1132,7 @@ void quick_resolve() {
         if (f < 0) plog("quick battle: no custom level %s: the first map instead\n", g_quick.map_id.c_str());
         q.map = f < 0 ? 0 : f;
     }
-    const u32 t = r32(MAP_FILE) | 0x80000000u, file = extra_file((u32)q.map);
+    const u32 t = r32(MAP_FILE) | 0x80000000u, file = extra_rec((u32)q.map);
     int most[4] = {0, 0, 0, 0};
     if ((t & RAM_MASK) && (t & RAM_MASK) < RAM_BYTES - 0x1000) {
         const u32 n = r16(t + 4 + 4 * file), first = r16(t + 6 + 4 * file);
@@ -1175,6 +1179,7 @@ bool quick_pre(CPU* c) {
         w16(BS_LIMIT, (u16)std::clamp(g_quick.limit, 0, 4));
         w16(BS_TOYS, (u16)std::clamp(g_quick.toys, 0, 24));
         w16(BS_GHOSTS, 0);
+        w8(BS_HELP + extra_file((u32)q.map), 0);   // no help screen in the way (it waits for its own button)
         if ((s16)r16(BS_COUNTDOWN) >= 0) { // started: from here the player's own buttons
             q.done = true;
             plog("quick battle: started\n");

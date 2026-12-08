@@ -31,7 +31,8 @@ static Patch k_patches[] = {
     // and the zones of the groups: the team a unit is checked with (s2, team +52), as with four players
     {"GAME", 0x800EC9BCu, nullptr, "if (g_six) c->r[18] = six_zone_team(c->r[18]);"},
     // BATTLE SELECT's list of maps is in: online with 3-6 players Battle Hill too (six.cpp)
-    {"MNU", 0x800CE5D8u, nullptr, "six_menu_maps();"},
+    {"MNU", 0x800CE5D8u, nullptr, "six_menu_maps(); maps_table();"},
+    {"SYS", 0x8003D25Cu, nullptr, "cd_dat_load(c->r[16]);"},   // 8003C4E0 loads BUDDIES.DAT entry s0 (cdrom.cpp)
     // the map's bases and the teams' first units: copies with a base and a row for every team (also on Battle Hill
     // online with 3 or 4 teams: six_hill, set at the level's objects by six_hill_level)
     {"GAME", 0x800E5424u, nullptr, "if (g_six || six_hill()) six_bases(c);"},
@@ -109,13 +110,13 @@ static Patch k_patches[] = {
     {"MNU", 0x800CE7ACu, "0x2Du", "extra_last(c->r[5])"},
     {"MNU", 0x800CE754u, "0x2Eu", "(extra_last(c->r[5]) + 1u)"},
     {"MNU", 0x800CE878u, "0x2Eu", "(extra_last(c->r[5]) + 1u)"},
-    {"MNU", 0x800CE690u, "c->r[7] << 2", "extra_file(c->r[7]) << 2"},
-    {"MNU", 0x800CE7B4u, "c->r[7] << 2", "extra_file(c->r[7]) << 2"},
+    {"MNU", 0x800CE690u, "c->r[7] << 2", "extra_rec(c->r[7]) << 2"},
+    {"MNU", 0x800CE7B4u, "c->r[7] << 2", "extra_rec(c->r[7]) << 2"},
     {"MNU", 0x800CE69Cu, "c->r[7] + c->r[17]", "extra_file(c->r[7]) + c->r[17]"},
     {"MNU", 0x800CE7C0u, "c->r[7] + c->r[17]", "extra_file(c->r[7]) + c->r[17]"},
     {"MNU", 0x800CE6E0u, "(u32)mem_read8((c->r[3] + 1u))", "extra_type(c->r[7], (u32)mem_read8((c->r[3] + 1u)))"},
     {"MNU", 0x800CE804u, "(u32)mem_read8((c->r[3] + 1u))", "extra_type(c->r[7], (u32)mem_read8((c->r[3] + 1u)))"},
-    {"MNU", 0x800CE5F0u, "c->r[4] << 2", "extra_file(c->r[4]) << 2"},
+    {"MNU", 0x800CE5F0u, "c->r[4] << 2", "extra_rec(c->r[4]) << 2"},
     {"MNU", 0x800CB938u, "(u32)mem_read16((c->r[30] + 6278u))", "extra_file((u32)mem_read16((c->r[30] + 6278u)))"},
     {"MNU", 0x800CB9E4u, "mem_write16(", "if (g_extra) extra_pick(c); mem_write16("},
     {"MNU", 0x800CC338u, nullptr, "if (g_extra) extra_label(c);"},

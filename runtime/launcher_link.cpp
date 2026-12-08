@@ -101,7 +101,9 @@ std::string maps_lines() {
         u32 base, modes;
         std::string name;
         if (!cd_pack_info(f, base, modes, name) || f >= 64) break;
-        const u32 n = mem_read16(t + 4 + 4 * base), first = mem_read16(t + 6 + 4 * base);
+        const u32 at_map = extra_rec(f);   // its own battles (format 2), or its base map's
+        (void)base;
+        const u32 n = mem_read16(t + 4 + 4 * at_map), first = mem_read16(t + 6 + 4 * at_map);
         if (n == 0 || n > 8 || (a + (first + n) * 4) >= RAM_BYTES - 0x1000) continue;
         static const u32 kBit[5] = {0, 1, 8, 4, 2};   // record type -> tbmap::Mode bit (DM, Capture, Domination, Bomb Ball)
         std::string recs;

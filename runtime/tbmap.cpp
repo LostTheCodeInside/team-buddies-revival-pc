@@ -346,6 +346,20 @@ bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit) {
     return inf.run();
 }
 
+std::vector<u8> make_tim(const std::vector<u32>& rgba, int pw, int ph, int w, int h) {
+    std::vector<u8> out(20 + (size_t)w * h * 2, 0);
+    const u32 head[5] = {0x10, 2, 12 + (u32)(w * h * 2), 0, (u32)w | (u32)h << 16};
+    memcpy(out.data(), head, 20);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const u32 c = rgba[(size_t)(y * ph / h) * pw + (size_t)(x * pw / w)];
+            u16 v = (u16)(((c >> 3) & 31) | (((c >> 11) & 31) << 5) | (((c >> 19) & 31) << 10));
+            if (!v) v = 0x8000;
+            memcpy(&out[20 + 2 * ((size_t)y * w + x)], &v, 2);
+        }
+    return out;
+}
+
 bool unzip_each(const std::vector<u8>& zip, u32 max_files, u64 max_bytes,
                 const std::function<bool(const std::string&, u32, std::vector<u8>&)>& fn, std::string& err) {
     const size_t n = zip.size();
@@ -440,12 +454,29 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
     const std::vector<u8>* manifest = nullptr;
     const std::vector<u8>* whole = nullptr;
+    const std::vector<u8>* loading = nullptr;
     std::vector<std::pair<std::string, std::vector<u8>>> parts;
     for (const auto& f : files) {
         if (f.first.compare(0, top.size(), top)) continue;
         const std::string rel = lower(f.first.substr(top.size()));
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
+        else if (rel == "loading.png") loading = &f.second;
+        else if (rel.compare(0, 6, "rules/") == 0) {   // rules/deathmatch.bin ...: the battle's mission script
+            const std::string t = rel.substr(6);
+            const u32 mode = t == "deathmatch.bin" ? DEATHMATCH : t == "bombball.bin" ? BOMBBALL : t == "domination.bin" ? DOMINATION
+                             : t == "capture.bin" ? CAPTURE : 0;
+            if (!mode) { err = "rules/" + t + ": the name must be deathmatch, bombball, domination or capture .bin"; return false; }
+            if (f.second.size() < 0x38 || f.second.size() > (256u << 10)) { err = "rules/" + t + " is not a mission script"; return false; }
+            out.rules.emplace_back(mode, f.second);
+        } else if (rel.compare(0, 6, "units/") == 0) {   // units/STCOMMANDO.BIN ...: unit stats, in place of the base map's
+            std::string n = rel.substr(6);
+            for (char& ch : n) if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+            bool ok = n.size() > 6 && n.size() < 32 && n.compare(0, 2, "ST") == 0 && n.compare(n.size() - 4, 4, ".BIN") == 0;
+            for (char ch : n) ok = ok && ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.');
+            if (!ok || f.second.size() > (64u << 10)) { err = "units/" + n + ": not a unit stats file (ST<NAME>.BIN)"; return false; }
+            out.units.emplace_back(n, f.second);
+        }
         else if (rel.compare(0, 6, "level/") == 0 && rel.find('/', 6) == std::string::npos) parts.push_back(f);
         else if (rel.compare(0, 9, "textures/") == 0 && rel.size() == 9 + 20 && rel.compare(25, 4, ".png") == 0) {
             u64 h = 0;
@@ -484,14 +515,65 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         return false;
     }
     out.base = (int)base->num;
+    auto mode_of = [](const Json& v) -> u32 {
+        const std::string s = v.kind == Json::STR ? lower(v.str) : "";
+        return s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION : s == "capture" ? CAPTURE : 0;
+    };
     if (const Json* modes = m.get("modes")) {
         if (modes->kind != Json::ARR) { err = "manifest.json: \"modes\" must be a list"; return false; }
         for (const Json& v : modes->arr) {
-            const std::string s = v.kind == Json::STR ? lower(v.str) : "";
-            const u32 bit = s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION :
-                            s == "capture" ? CAPTURE : 0;
-            if (!bit) { err = "manifest.json: unknown mode \"" + s + "\""; return false; }
+            const u32 bit = mode_of(v);
+            if (!bit) { err = "manifest.json: unknown mode \"" + (v.kind == Json::STR ? v.str : std::string("?")) + "\""; return false; }
             out.modes |= bit;
+        }
+    }
+    if (const Json* mu = m.get("music")) {
+        if (mu->kind != Json::NUM || mu->num != (int)mu->num || mu->num < 0 || mu->num > 7) {
+            err = "manifest.json: \"music\" must be one of the game's tracks, 0 to 7";
+            return false;
+        }
+        out.music = (int)mu->num;
+    }
+    if (const Json* cr = m.get("crates")) {   // [[normal, mega] x 6]
+        bool ok = cr->kind == Json::ARR && cr->arr.size() == 6;
+        for (size_t i = 0; ok && i < cr->arr.size(); i++) {
+            const Json& pr = cr->arr[i];
+            ok = pr.kind == Json::ARR && pr.arr.size() == 2;
+            for (size_t k = 0; ok && k < 2; k++)
+                ok = pr.arr[k].kind == Json::NUM && pr.arr[k].num == (int)pr.arr[k].num && pr.arr[k].num >= 0 && pr.arr[k].num < 180;
+            if (ok) out.crates.emplace_back((int)pr.arr[0].num, (int)pr.arr[1].num);
+        }
+        if (!ok) { err = "manifest.json: \"crates\" must be 6 pairs of toys [normal, mega], 0 to 179"; return false; }
+    }
+    // format 2: {"type": "capture", "players": 4, "rules": 6}, one per battle type
+    if (const Json* battles = m.get("battles")) {
+        if (battles->kind != Json::ARR || battles->arr.empty() || battles->arr.size() > 4) {
+            err = "manifest.json: \"battles\" must be a list of 1 to 4 battles";
+            return false;
+        }
+        out.modes = 0;
+        for (const Json& b : battles->arr) {
+            const Json* t = b.kind == Json::OBJ ? b.get("type") : nullptr;
+            Battle bt;
+            bt.mode = t ? mode_of(*t) : 0;
+            if (!bt.mode) { err = "manifest.json: a battle's \"type\" must be deathmatch, bombball, domination or capture"; return false; }
+            if (out.modes & bt.mode) { err = "manifest.json: two battles of the same type"; return false; }
+            if (const Json* pl = b.get("players")) {
+                if (pl->kind != Json::NUM || pl->num != (int)pl->num || pl->num < 2 || pl->num > 6) {
+                    err = "manifest.json: a battle's \"players\" must be 2 to 6";
+                    return false;
+                }
+                bt.players = (int)pl->num;
+            }
+            if (const Json* r = b.get("rules")) {
+                if (r->kind != Json::NUM || r->num != (int)r->num || r->num < 0 || r->num > 45) {
+                    err = "manifest.json: a battle's \"rules\" must be one of the game's maps, 0 to 45";
+                    return false;
+                }
+                bt.rules = (int)r->num;
+            }
+            out.modes |= bt.mode;
+            out.battles.push_back(bt);
         }
     }
     if (whole) {
@@ -529,6 +611,13 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     for (u32 i = 0; i < 7; i++) {
         const u32 at = rd32(&out.level[8 + 40 * i + 32]), size = rd32(&out.level[8 + 40 * i + 36]);
         if ((u64)at + size > out.level.size()) { err = "the level's BIND is damaged"; return false; }
+    }
+    if (loading) {   // the loading picture: made a TIM when the disc's size is known (cdrom.cpp)
+        Image img;
+        if (!png_read(loading->data(), loading->size(), img) || img.w < 1 || img.h < 1) { err = "loading.png is not a PNG this game reads"; return false; }
+        out.loading = std::move(img.rgba);
+        out.loading_w = img.w;
+        out.loading_h = img.h;
     }
     out.hash = fnv(bytes.data(), bytes.size());
     return true;

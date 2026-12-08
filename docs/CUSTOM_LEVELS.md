@@ -117,8 +117,8 @@ the same (`cd_session_pack`); after the session each machine has all its own lev
 
 ## Limits for now
 
-- 2 to 4 players: the map variants for 5 and 6 are the game's maps'.
-- The loading picture is the base map's.
+- In format 1 the battles, rules, unit stats, crates, music and loading picture are the base map's; format 2 changes
+  them ([TBMAP_FORMAT.md](TBMAP_FORMAT.md#format-2-the-levels-own-settings)).
 - Not on the SCES-01923 disc (its address of the index is not checked yet).
 - The map stays 64 x 64 cells; texture pictures replace the level's own textures, the number of textures a level has
   stays what the console's 1 MB of video memory holds.

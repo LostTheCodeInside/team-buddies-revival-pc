@@ -6,7 +6,8 @@ and to send it to other players. This page is the reference for whoever writes o
 `runtime/cdrom.cpp`) and the launcher (`launcher/app.cpp`, Maps page). How to use them is in
 [CUSTOM_LEVELS.md](CUSTOM_LEVELS.md).
 
-Format version: **1** (`tbmap::FORMAT`).
+Format version: **2** (`tbmap::FORMAT`). Format 1 packages are read as before; format 2 adds the settings of the
+base map a level may change ([Format 2](#format-2-the-levels-own-settings)).
 
 ## In short
 
@@ -22,8 +23,12 @@ my-level.tbmap                 a zip archive (stored or deflated)
 │   ├── <NAME>.PND             terrain: heights, tiles, objects
 │   ├── <NAME>.CL2             collision
 │   └── <NAME>.PTH             AI path grid
-└── textures/                  optional: pictures drawn in place of the game's textures
-    └── <16 hex digits>.png
+├── textures/                  optional: pictures drawn in place of the game's textures
+│   └── <16 hex digits>.png
+│                              format 2, all optional:
+├── rules/<type>.bin           a battle type's own rules (mission script)
+├── units/ST<NAME>.BIN         unit stats in place of the base map's
+└── loading.png                the battle's loading picture
 ```
 
 Nothing in a package runs as code: the game reads the level as one of its own, and the pictures are only drawn.
@@ -60,7 +65,7 @@ A UTF-8 JSON object (nesting at most 32 deep).
 
 | Key | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `format` | number | yes | 1. A package with a newer format than the game knows is left out (with a line in the log): the player needs a newer game. |
+| `format` | number | yes | 1 or 2. A package with a newer format than the game knows is left out (with a line in the log): the player needs a newer game. |
 | `id` | string | yes | The package's identity: `a-z`, `0-9`, `.`, `-`, `_`, at most 64 characters. Convention: `author.level-name`. Two packages with the same id: the second one read (by file name) is left out. A newer version of a level keeps its id. |
 | `version` | string | no | Free text (at most 32), shown in the launcher. Convention: `1.0.0`. |
 | `name` | string | no | The level's name (at most 64): the launcher, the waiting room, BATTLE SELECT. Missing: the id. |
@@ -74,8 +79,9 @@ Control characters in the texts become spaces; longer texts are cut.
 ### The base map
 
 A level does not stand alone: the game knows a map by its BATTLE SELECT number, and from that number it takes the
-world (crate contents, music, sky), the rules, the number of players and the battle types. `base` names that map; the
-package's level replaces its files while the custom level is picked, and nothing else of the base map changes.
+battles (types, most players and each one's rules), the unit stats, the loading picture and the music. `base` names
+that map; the package's level replaces its files while the custom level is picked. In format 1 everything else is the
+base map's; format 2 can change each of them (below). The sky and the look are the level's own files.
 
 `base` = n is the game's BUDDIES.DAT level entry 512 + n in the level editor's numbering (the European disc,
 SCES-02986; entry 513 + n in the port's own count, 213 + n on the USA disc). The level editor's `--import` puts a
@@ -154,6 +160,47 @@ Optional pictures drawn by the hardware renderer in place of the game's texels w
 
 Pictures change only what is drawn, never the game's memory.
 
+## Format 2: the level's own settings
+
+`"format": 2` and any of these; whatever is left out stays the base map's.
+
+```json
+{
+  "format": 2, "id": "mattia.quarry-wars", "name": "Quarry Wars", "author": "Mattia", "base": 6,
+  "battles": [
+    {"type": "deathmatch", "players": 6},
+    {"type": "capture", "players": 4, "rules": 38}
+  ],
+  "music": 5,
+  "crates": [[38, 112], [39, 113], [28, 104], [40, 114], [30, 106], [2, 3]]
+}
+```
+
+| Key / file | Meaning |
+| --- | --- |
+| `battles` | The battles BATTLE SELECT offers on the level: 1 to 4, one per `type` (`deathmatch`, `bombball`, `domination`, `capture`). `players`: the most players, 2 to 6 (default 4). `rules`: the game's map (0 to 45) whose battle of that type gives the rules (its mission script: teams, alliances, win conditions, spawns); default the base map's, else the first of the game's maps with that type. With `battles`, `modes` is not used. |
+| `music` | The battle music: one of the game's 8 tracks, 0 to 7 (the channels of `TEAMBUDG.XA`; Battle Hill plays 0, Space City 7). |
+| `crates` | The 6 crates' toys: 6 pairs `[normal, mega]`, toy numbers 0 to 179 (`TOYS.BIN`'s order; the level editor's toy list names them). They replace every choice of BATTLE SELECT's TOYS row on this level. |
+| `rules/<type>.bin` | A battle type's own mission script (`deathmatch.bin`, `bombball.bin`, `domination.bin`, `capture.bin`; the level editor's `tb_mission.py` reads and writes them), in place of the one `battles` (or the base map) gives that type. 56 bytes to 256 KB. |
+| `units/ST<NAME>.BIN` | Unit stats (`STCOMMANDO.BIN`, `STPIG.BIN` ...): each file replaces the one of the same name in the base map's unit stats; the others stay. A name the game does not have is left out (a line in the log). At most 64 KB each. |
+| `loading.png` | The battle's loading picture, any size: scaled to 640 x 512 and shown in place of the base map's. |
+
+How the port does it (`runtime/cdrom.cpp`):
+
+- **battles**: BATTLE SELECT's map table (MNU file 2; per map a list of records: most players, battle type, mission)
+  is copied to the port's RAM (`MAPS_TABLE`) with records of the level's own (`maps_table`). The mission of a record
+  picks the script: BUDDIES.DAT entry levels + 46 + mission (European 559 + mission, USA 259 + mission).
+- **crates**: the config bundle (the BIND whose first file is `TOYS.BIN`) is served with every `*_BT_*.BIN` recipe
+  (the TOYS row's 25 choices) replaced: `u32 6`, then 6 `u16` pairs.
+- **rules, units**: served in place of the battle's mission script and of the base map's unit stats BIND (the BIND
+  whose first file is `STCOMMANDO.BIN` is map 0's, map n's is n entries after it).
+- **loading.png**: made a 15-bit TIM (640 x 512, as the game's own) and given when the game loads its loading screen
+  (SYS `8003C4E0`, the first 640 x 512 picture after BATTLE SELECT's START).
+- **music**: the CD emulation decodes the level's channel of `TEAMBUDG.XA` instead of the one the game asked for.
+
+Like the level, all of it is served from sectors past the end of the disc while the level is picked; nothing else
+of the game changes. Online every player has the same package (its hash), so the same settings.
+
 ## How the port uses a package
 
 1. **At start** the game reads every `.tbmap` in `maps/` next to it (`TB_MAPS`: another folder), sorted by file name.
@@ -185,10 +232,12 @@ Pictures change only what is drawn, never the game's memory.
   It writes `level/`, takes the edited level (`mods/<entry>/`) and its `textures/`, and `base` = entry - 512. A level
   brought in with `--import` (the launcher's Edit) keeps its id, name and author, so the export replaces it.
 - **By hand**: `python tools/tbmap_pack.py <folder> <file.tbmap>` packs a folder holding `manifest.json`, `level/` or
-  `level.bind`, and `textures/`; `--show <file.tbmap>` lists what one holds.
+  `level.bind`, and `textures/`, `rules/`, `units/`, `loading.png`; `--show <file.tbmap>` lists what one holds.
+- Format 2 in the level editor: `battles`, `crates` and `music` in the level's `mods/<entry>/tbmap.json`, and its
+  `rules/`, `units/` and `loading.png` next to it; Export puts them in the package, `--import` puts them back.
 
-## Not in format 1
+## Not yet
 
-Room left for later formats (a game of format 1 leaves those packages out rather than misreading them): maps bigger
-than 64 x 64 cells, a level's own loading picture and preview, rules of its own, more than 4 players' variants, units
-in battles, and custom logic.
+Room left for later formats (a game that knows an older format leaves newer packages out rather than misreading
+them): maps bigger than 64 x 64 cells, music of the level's own (an audio file the port plays), new battle types, a
+preview picture, units placed in battles, and custom logic.
