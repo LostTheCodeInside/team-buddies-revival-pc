@@ -1131,6 +1131,14 @@ static int track_of(u32 lba) {
 static void ev_read(int) {
     if (!s_reading && !s_playing) return;
     sched_set(EV_CDROM_READ, sector_period(), ev_read);
+    // a custom level's sectors come 4 times as fast (sector_period): when the game has not taken the 8 the drive
+    // holds, the drive waits for it instead of losing one, else the game finds its level wrong and reads it again,
+    // over and over on a busy machine
+    if (!s_playing && s_pack_pick.load(std::memory_order_relaxed) && s_pos >= s_pack_lba) {
+        int held = 0;
+        for (auto& q : s_queue) if (q.type == 1) held++;
+        if (held >= 8) return;
+    }
     u8 raw[2352];
     cd_read_raw_sector(s_pos, raw);
     u32 lba = s_pos++;
