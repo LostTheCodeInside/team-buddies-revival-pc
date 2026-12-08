@@ -1575,7 +1575,7 @@ std::vector<u16> ground(const Buf& level) {
 }
 
 // The level's objects for perspective(): each .PND object (+0 model, +4 x / 64, +6 height / 64, +8 z / 64 from the
-// north edge, +14 turn in 4096ths about the up axis) as world triangles of its model, MDL.BND <name>.LOD (ENG
+// north edge, +14 turn in 4096ths about the up axis, as the game turns it: Ry(-turn)) as world triangles of its model, MDL.BND <name>.LOD (ENG
 // 8009C508 / 8009C8F4), its first level of detail. A .LOD: char[32] name, u16 levels, u16 flags, then the levels: u32
 // header length, u16 ?, u16 parts. A part: u32 length, u32 w0, w1 (its place in the model, ENG 800AF284: angles of
 // 4096 a turn in w0's bytes 2, 1, 0 x 16, made R = Rz Ry Rx of their negatives (800AE990); 13-bit signed offsets),
@@ -1705,8 +1705,11 @@ std::vector<MTri> level_models(const GroundArt& art, Parts& ts, std::vector<MTim
             if (m >= pnd.models) fail("PND: an object's model is past the list");
             const std::map<Buf, const Buf*>::const_iterator it = mdl.find(upper(stem(slice(b, 12 + 32 * m, 44 + 32 * m))) + ".LOD");
             if (it == mdl.end()) continue;
-            const s64 a = rds16(b, o + 14, "");
-            const M3 ro = {{{icos(a), 0, isin(a)}, {0, 16384, 0}, {-isin(a), 0, icos(a)}}};
+            // the game's turn (ENG 800A5AC8 reads +14; 80073950 builds the matrix from it negated): Ry(-t), and
+            // t = 2048 - (+14) when |+12| > 500 (no shipped level has that)
+            s64 a = rds16(b, o + 14, "");
+            if (sabs(rds16(b, o + 12, "")) > 500) a = 2048 - a;
+            const M3 ro = {{{icos(a), 0, -isin(a)}, {0, 16384, 0}, {isin(a), 0, icos(a)}}};
             const s64 pos[3] = {((s64)rd16(b, o + 4, "") << 6) - 16384, -64 * rds16(b, o + 6, ""), 16384 - ((s64)rd16(b, o + 8, "") << 6)};
             lod_tris(*it->second, ro, pos, timix, tris);
         }
