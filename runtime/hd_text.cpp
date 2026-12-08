@@ -106,7 +106,7 @@ static int find(u16 texpage, u16 clut, int u0, int v0, int w, int h) {
     if (g_settings.font == 1)
         if (const VolterGlyph* v = volter_glyph(g.code)) {
             // font pixels in half texels, per font (A B C D E H I): Volter's capitals about as tall as the game's
-            static const u8 k_px2[7] = {2, 2, 3, 3, 4, 4, 2};
+            static const u8 k_px2[7] = {2, 2, 2, 2, 3, 4, 2};
             const DisplayInfo d = gpu_display();
             const int sq = d.w > 0 && d.h > 0 && d.w * 240 >= 480 * std::max(d.h, 200) ? 2 : 1;
             g.vp = k_px2[std::min<int>(g.font, 6)];
