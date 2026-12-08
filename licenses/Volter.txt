@@ -1,0 +1,11 @@
+Volter-Bold ("Goldfish") pixel font
+===================================
+
+Used by: runtime/volter_font.inc (the glyphs as bits, made by tools/volter_font.py), drawn by runtime/hd_text.cpp
+(font = volter) and runtime/hud_modern.cpp (the modern HUD's numbers).
+
+Volter / Volter-Bold were made by Sulake (Habbo Hotel). Copyright and other rights in the font are Sulake's.
+
+PLACEHOLDER: the licence under which this project uses the font is held by the project's maintainer (Mattia) and
+its text will replace this paragraph. Until then, do not redistribute the font's glyphs outside this project; with
+font = game and hud_style = original the game uses none of them.
