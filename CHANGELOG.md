@@ -11,6 +11,8 @@
 - Custom levels: `.tbmap` files in the `maps` folder next to the game are more maps in BATTLE SELECT, each standing
   in for one of the game's maps (its world, rules and players). A level can be many MB: the emulated console has 16 MB
   of RAM, its heap above the 2 MB the console had. Make one with `tools/tbmap_pack.py`; see `docs/CUSTOM_LEVELS.md`.
+- Maps page in the launcher: the custom levels in the `maps` folder (name, author, the map each stands in for, battle
+  types, size), Add from file (a newer version of the same level replaces the old one), Remove, Open folder.
 - Texture pictures (hardware renderer): PNGs drawn in place of the game's textures at any resolution, from the
   `textures` folder next to the game or from a custom level's `.tbmap`; `TB_TEXTURE_DUMP` writes the textures drawn
   as PNGs named for them. See `docs/CUSTOM_LEVELS.md`.

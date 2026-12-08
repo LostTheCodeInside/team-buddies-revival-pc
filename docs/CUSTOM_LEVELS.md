@@ -40,6 +40,9 @@ Other files are left alone (room for later: a preview, a loading picture).
 - `name` is shown in BATTLE SELECT when the letters of the game's map labels have it (A D E F G H I L M N O P R S T U),
   else the base map's name shows.
 
+The launcher's **Maps** page lists them, adds one from a file (a package with the same `id` is replaced: an update)
+and removes them. The level editor's **Export .tbmap** button makes one from the level you edit.
+
 Make one from a folder with `python tools/tbmap_pack.py <folder> <file.tbmap>`; `--show <file.tbmap>` lists one.
 
 ## How the game loads it
