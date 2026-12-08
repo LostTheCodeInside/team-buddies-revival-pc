@@ -42,6 +42,7 @@ namespace ic {
 const wchar_t play = 0xE768, settings = 0xE713, notes = 0xE8A5, disc = 0xE958, game = 0xE7FC, save = 0xE74E;
 const wchar_t chevron = 0xE70D, check = 0xE73E, minimize = 0xE921, close = 0xE8BB, reset = 0xE72C, folder = 0xE8B7;
 const wchar_t warning = 0xE7BA, keyboard = 0xE765, info = 0xE946, download = 0xE896, sync = 0xE895, chevron_up = 0xE70E;
+const wchar_t edit = 0xE70F;
 } // namespace ic
 
 namespace ui {

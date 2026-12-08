@@ -1,4 +1,5 @@
 // tbmap.h - custom levels: the .tbmap package (a zip file) and what the port takes from it.
+// The format's reference: docs/TBMAP_FORMAT.md.
 //
 // A package holds:
 //   manifest.json   {"format": 1, "id": "author.map-name", "version": "1.0.0", "name": "...", "author": "...",
@@ -13,6 +14,7 @@
 // No code from a package ever runs: it is data the game reads as one of its own levels.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,6 +42,12 @@ struct Map {
 
 // The files of a zip archive (stored or deflated), by name. False with err set for a damaged or unsupported archive.
 bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::vector<u8>>>& files, std::string& err);
+
+// Every file of a zip archive in turn: fn(name, mode, bytes), mode the Unix mode its maker stored (0: none, a
+// Windows zip), bytes the file's (fn may take them); false from fn stops (err is then fn's). At most max_files
+// entries, each at most max_bytes. False with err set for a damaged or unsupported archive.
+bool unzip_each(const std::vector<u8>& zip, u32 max_files, u64 max_bytes,
+                const std::function<bool(const std::string& name, u32 mode, std::vector<u8>& bytes)>& fn, std::string& err);
 
 // A package from its bytes (file: its name, for messages). False with err set when it is not a usable package.
 bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std::string& err);

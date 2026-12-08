@@ -3,7 +3,7 @@
     python tools/tbmap_pack.py <folder> <out.tbmap>     pack: <folder> holds manifest.json and level.bind or level/
     python tools/tbmap_pack.py --show <file.tbmap>      the manifest and the files of a package
 
-The format is described in runtime/tbmap.h. The game reads packages from the maps/ folder next to it.
+The format is described in docs/TBMAP_FORMAT.md. The game reads packages from the maps/ folder next to it.
 """
 import json
 import os

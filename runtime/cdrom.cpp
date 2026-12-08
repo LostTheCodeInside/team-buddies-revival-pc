@@ -519,6 +519,37 @@ int cd_map_pictures(const std::string& dir) {
 }
 
 std::string cd_pack_id(u32 file) { const Pack* p = pack_of(file); return p ? p->map.id : ""; }
+// a file of the disc copied as it is to path (streamed: BUDDIES.DAT is ~190 MB); false if it is not there or cannot be
+// written
+static bool cd_copy_file(const char* name, const std::string& path) {
+    u32 lba, size;
+    if (!cd_find_file(name, lba, size)) return false;
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    u8 raw[2352];
+    bool ok = true;
+    for (u32 o = 0; o < size && ok; o += 2048) {
+        ok = read_disc_sector(lba + o / 2048, raw) && fwrite(raw + 24, 1, std::min<u32>(2048, size - o), f) == std::min<u32>(2048, size - o);
+    }
+    fclose(f);
+    return ok;
+}
+
+// --editor-data DIR (the launcher's level editor): the disc's files the editor reads, as its setup puts them in
+// teambudd/estratto/ (BUDDIES.DAT as BUDDIES.DAT.orig, the game's code files, SYSTEM.CNF), and the disc's code in
+// DIR/disc.txt; the editor's prepare step unpacks them. The editor knows the European disc's numbering (SCES-02986).
+int cd_editor_data(const std::string& dir) {
+    const std::string est = dir + PATH_SEP + "estratto";
+    make_dirs(est);
+    static const char* const kFiles[] = {"SYSTEM.CNF", "SYS.BIN", "ENG.BIN", "GAME.BIN", "OVERLAY.DAT"};
+    int n = 0;
+    for (const char* f : kFiles) n += cd_copy_file(f, est + PATH_SEP + f);
+    if (!cd_copy_file("BUDDIES.DAT", est + PATH_SEP + "BUDDIES.DAT.orig")) { plog("editor data: no BUDDIES.DAT\n"); return 0; }
+    if (FILE* f = fopen((dir + PATH_SEP + "disc.txt").c_str(), "w")) { fprintf(f, "%s\n", game_code()); fclose(f); }
+    plog("editor data: BUDDIES.DAT and %d more files of %s in %s\n", n, game_code(), est.c_str());
+    return n + 1;
+}
+
 int cd_pack_file_by_id(const std::string& id) {
     for (u32 i = 0; i < s_view.size(); i++)
         if (s_packs[s_view[i]].map.id == id) return (int)(EXTRA_FILE + s_extras + i);

@@ -658,6 +658,54 @@ bool update_install(const std::wstring& wdir, const std::wstring& wtag, UpdatePr
     return true;
 }
 
+bool editor_latest(std::wstring& tag, std::wstring& err) {
+    tag.clear();
+    if (!libs(err)) return false;
+    std::string body;
+    long status = 0;
+    if (!http_get(api_base() + "/repos/" + to_utf8(kEditorRepo) + "/releases/latest", API_JSON, 1 << 20, status, &body)) {
+        err = L"couldn't reach GitHub";
+        return false;
+    }
+    if (status == 404) return true; // nothing released yet
+    if (status != 200) {
+        err = status == 403 || status == 429 ? L"GitHub is limiting requests, try again later" : L"GitHub answered " + std::to_wstring(status);
+        return false;
+    }
+    const std::wstring t = from_utf8(json_field(body, "tag_name"));
+    if (!valid_tag(t)) { err = L"GitHub's answer named no version"; return false; }
+    tag = t;
+    return true;
+}
+
+bool editor_download(const std::wstring& wtag, const std::wstring& wpath, UpdateProgress& progress, std::wstring& err) {
+    progress.phase = UPH_DOWNLOAD;
+    progress.done = progress.total = 0;
+    if (!valid_tag(wtag)) { err = L"the release's name is not a version"; return false; }
+    if (!libs(err)) return false;
+    const std::string path = to_utf8(wpath), name = editor_package(wtag);
+    const std::string base = web_base() + "/" + to_utf8(kEditorRepo) + "/releases/download/" + ascii(wtag) + "/";
+    std::string sums;
+    long status = 0;
+    if (!http_get(base + "SHA256SUMS.txt", false, 64 << 10, status, &sums) || status != 200) {
+        err = status == 404 ? L"the release has no SHA256SUMS.txt" : L"couldn't download the editor";
+        return false;
+    }
+    const std::string want = listed_hash(sums, name);
+    if (want.empty()) { err = L"the editor's release has nothing for this system"; return false; }
+    FILE* f = fopen((path + ".part").c_str(), "wbe");
+    if (!f) { err = L"can't write to the game folder"; return false; }
+    Sha256 hash;
+    const bool fetched = hash.ok && http_get(base + name, false, 512ll << 20, status, nullptr, f, &hash, &progress) && status == 200;
+    const bool written = fflush(f) == 0;
+    fclose(f);
+    if (!fetched || !written) { unlink((path + ".part").c_str()); err = L"couldn't download the editor"; return false; }
+    if (hash.hex_digest() != want) { unlink((path + ".part").c_str()); err = L"the download is damaged (not the listed file)"; return false; }
+    if (rename((path + ".part").c_str(), path.c_str()) != 0) { err = L"can't write to the game folder"; return false; }
+    update_log(L"editor %ls downloaded (%ls)", wtag.c_str(), from_utf8(want).c_str());
+    return true;
+}
+
 bool update_cleanup(const std::wstring& wdir) {
     const std::string dir = to_utf8(wdir);
     bool clean = true;

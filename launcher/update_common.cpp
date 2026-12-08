@@ -8,6 +8,20 @@
 
 namespace upd {
 const wchar_t* const kRepo = L"LostTheCodeInside/team-buddies-revival-pc";
+const wchar_t* const kEditorRepo = L"mattiadelfranco/teambuddies-level-editor";
+
+std::string editor_package(const std::wstring& tag) {
+#if defined(_WIN32)
+    const char* sys = "windows-x86_64";
+#elif defined(__APPLE__) && defined(__aarch64__)
+    const char* sys = "macos-arm64";
+#elif defined(__APPLE__)
+    const char* sys = "macos-x86_64";
+#else
+    const char* sys = "linux-x86_64";
+#endif
+    return "teambuddies-editor-" + ascii(without_v(tag)) + "-" + sys + ".zip";
+}
 
 std::vector<int> version_parts(const std::wstring& v) {
     std::vector<int> p;

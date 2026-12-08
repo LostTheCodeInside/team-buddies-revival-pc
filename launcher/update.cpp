@@ -429,6 +429,61 @@ bool update_install(const std::wstring& dir, const std::wstring& tag, UpdateProg
     return true;
 }
 
+bool editor_latest(std::wstring& tag, std::wstring& err) {
+    tag.clear();
+    std::string body;
+    DWORD status = 0;
+    const std::wstring latest = std::wstring(L"/repos/") + kEditorRepo + L"/releases/latest";
+    if (!http_get(api_host(), latest, API_JSON, 1 << 20, status, &body)) {
+        err = L"couldn't reach GitHub";
+        return false;
+    }
+    if (status == 404) return true; // nothing released yet
+    if (status != 200) {
+        err = status == 403 || status == 429 ? L"GitHub is limiting requests, try again later" : L"GitHub answered " + std::to_wstring(status);
+        return false;
+    }
+    std::wstring t = widen_utf8(json_field(body, "tag_name"));
+    if (!valid_tag(t)) { err = L"GitHub's answer named no version"; return false; }
+    tag = t;
+    return true;
+}
+
+bool editor_download(const std::wstring& tag, const std::wstring& path, UpdateProgress& progress, std::wstring& err) {
+    progress.phase = UPH_DOWNLOAD;
+    progress.done = progress.total = 0;
+    if (!valid_tag(tag)) { err = L"the release's name is not a version"; return false; }
+    const std::string name = editor_package(tag);
+    const Host web = web_host();
+    const std::wstring base = std::wstring(L"/") + kEditorRepo + L"/releases/download/" + tag + L"/";
+    std::string sums;
+    DWORD status = 0;
+    if (!http_get(web, base + L"SHA256SUMS.txt", false, 64 << 10, status, &sums) || status != 200) {
+        err = status == 404 ? L"the release has no SHA256SUMS.txt" : L"couldn't download the editor";
+        return false;
+    }
+    const std::string want = listed_hash(sums, name);
+    if (want.empty()) { err = L"the editor's release has nothing for this system"; return false; }
+    const std::wstring part = path + L".part";
+    HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { err = L"can't write to the game folder"; return false; }
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    bool fetched = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 &&
+                   BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0 &&
+                   http_get(web, base + widen_utf8(name), false, 512ll << 20, status, nullptr, f, hash, &progress) && status == 200;
+    unsigned char digest[32] = {};
+    const bool hashed = hash && BCryptFinishHash(hash, digest, 32, 0) == 0;
+    if (hash) BCryptDestroyHash(hash);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    CloseHandle(f);
+    if (!fetched) { DeleteFileW(part.c_str()); err = L"couldn't download the editor"; return false; }
+    if (!hashed || hex(digest, 32) != want) { DeleteFileW(part.c_str()); err = L"the download is damaged (not the listed file)"; return false; }
+    if (!MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { err = L"can't write to the game folder"; return false; }
+    update_log(L"editor %ls downloaded (%S)", tag.c_str(), want.c_str());
+    return true;
+}
+
 bool update_cleanup(const std::wstring& dir) {
     bool clean = true;
     for (const wchar_t* sub : {L"", L"licenses\\"}) {

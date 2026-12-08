@@ -55,6 +55,12 @@ bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vec
                 bool hide = true);
 void hide_window();             // the launcher out of the way while the game shows (game_ended brings it back)
 int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args); // exit code, -1 not run
+// a helper program in the background (the level editor's Python), no window: env adds "NAME=value" entries to the
+// launcher's environment, its output (stdout and stderr) goes to log, made anew. 0 if it could not start.
+long long bg_start(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args,
+                   const std::vector<std::string>& env, const std::wstring& log);
+bool bg_running(long long h, int* code = nullptr); // false once it has ended (code: its exit code, -1 unknown)
+void bg_stop(long long h);                          // ends it and what it started, and forgets it
 void text_input(bool on);       // typed characters go to app_char while on (the ONLINE page's room code)
 void game_ended();              // shows the launcher again
 bool restart_updated(const std::wstring& dir); // starts the newly installed launcher with --updated; false if it couldn't

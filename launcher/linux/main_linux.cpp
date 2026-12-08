@@ -294,6 +294,66 @@ int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
+// bg_*: the process is the leader of its own group, so stopping it ends what it started too (prepare.py's renders)
+static std::map<pid_t, int> s_bg_ended;   // exit codes of the ones reaped and not yet forgotten
+long long bg_start(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args,
+                   const std::vector<std::string>& env, const std::wstring& log) {
+    const std::string e = to_utf8(exe), d = to_utf8(dir), l = to_utf8(log);
+    std::vector<char*> argv = {const_cast<char*>(e.c_str())};
+    for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    std::vector<std::string> keep;
+    for (char** p = environ; *p; p++) {
+        const std::string v = *p;
+        bool replaced = false;
+        for (const std::string& x : env) replaced |= v.compare(0, x.find('=') + 1, x, 0, x.find('=') + 1) == 0;
+        if (!replaced) keep.push_back(v);
+    }
+    keep.insert(keep.end(), env.begin(), env.end());
+    std::vector<char*> envp;
+    for (std::string& v : keep) envp.push_back(&v[0]);
+    envp.push_back(nullptr);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addchdir_np(&fa, d.c_str());
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 1, l.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    posix_spawnattr_t at;
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&at, 0);
+    pid_t pid = 0;
+    const int err = posix_spawn(&pid, e.c_str(), &fa, &at, argv.data(), envp.data());
+    posix_spawnattr_destroy(&at);
+    posix_spawn_file_actions_destroy(&fa);
+    return err == 0 ? (long long)pid : 0;
+}
+bool bg_running(long long h, int* code) {
+    if (code) *code = -1;
+    if (h <= 0) return false;
+    const pid_t pid = (pid_t)h;
+    auto it = s_bg_ended.find(pid);
+    if (it == s_bg_ended.end()) {
+        int st = 0;
+        const pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == 0) return true;
+        it = s_bg_ended.emplace(pid, r == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1).first;
+    }
+    if (code) *code = it->second;
+    return false;
+}
+void bg_stop(long long h) {
+    if (h <= 0) return;
+    const pid_t pid = (pid_t)h;
+    if (bg_running(h)) {
+        kill(-pid, SIGTERM);
+        for (int i = 0; i < 50 && bg_running(h); i++) usleep(20000);
+        if (bg_running(h)) { kill(-pid, SIGKILL); bg_running(h); }
+    }
+    kill(-pid, SIGTERM); // what it started and left behind
+    s_bg_ended.erase(pid);
+}
 void text_input(bool on) {
     if (!s_window || on == SDL_TextInputActive(s_window)) return;
     if (on) SDL_StartTextInput(s_window);

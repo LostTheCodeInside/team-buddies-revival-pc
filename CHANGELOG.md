@@ -26,6 +26,11 @@
 - Texture pictures (hardware renderer): PNGs drawn in place of the game's textures at any resolution, from the
   `textures` folder next to the game or from a custom level's `.tbmap`; `TB_TEXTURE_DUMP` writes the textures drawn
   as PNGs named for them. See `docs/CUSTOM_LEVELS.md`.
+- Level editor in the launcher (Editor page): Open downloads the editor the first time (its own release, with a Python
+  of its own: nothing to install), has the game copy the disc's levels for it (`--editor-data`, European disc), and
+  opens it in the browser; its Export .tbmap puts the level straight into the Maps page. Edit next to a custom level
+  on the Maps page opens that level in the editor, and exporting it again replaces it. The editor stops with the
+  launcher; a newer editor release shows an Update button.
 - A level can place up to 24 humans and mechs (the game had room for 9) and 64 units in all; more are left out instead
   of a black screen.
 

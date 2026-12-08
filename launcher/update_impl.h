@@ -6,6 +6,9 @@
 
 namespace upd {
 extern const wchar_t* const kRepo; // GitHub: where releases are published
+extern const wchar_t* const kEditorRepo; // the level editor's releases
+// the editor's zip for this system in release tag (a valid_tag): teambuddies-editor-<version>-<system>.zip
+std::string editor_package(const std::wstring& tag);
 
 // "v0.12.3" -> {0, 12, 3}; whatever follows the numbers ("-rc1") is ignored
 std::vector<int> version_parts(const std::wstring& v);

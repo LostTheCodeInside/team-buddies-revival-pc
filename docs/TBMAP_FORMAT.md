@@ -1,0 +1,194 @@
+# The .tbmap format (custom levels)
+
+A `.tbmap` file is one custom level for the PC port: a level of the game, packed with what the port needs to show it
+and to send it to other players. This page is the reference for whoever writes or reads one: the level editor
+(`tools/tb_tbmap.py` in teambuddies-level-editor), `tools/tbmap_pack.py` here, the game (`runtime/tbmap.cpp`,
+`runtime/cdrom.cpp`) and the launcher (`launcher/app.cpp`, Maps page). How to use them is in
+[CUSTOM_LEVELS.md](CUSTOM_LEVELS.md).
+
+Format version: **1** (`tbmap::FORMAT`).
+
+## In short
+
+```
+my-level.tbmap                 a zip archive (stored or deflated)
+├── manifest.json              what the level is: id, name, author, base map, battle types
+├── level.bind                 the level as one BIND (the game's own container) ...
+├── level/                     ... or its 7 files one by one
+│   ├── <NAME>.TIM             ground texture atlas
+│   ├── TIM.BND                more textures
+│   ├── MDL.BND                3D models
+│   ├── <NAME>.PLD             placements: spawns, bases, units, crates, AI paths
+│   ├── <NAME>.PND             terrain: heights, tiles, objects
+│   ├── <NAME>.CL2             collision
+│   └── <NAME>.PTH             AI path grid
+└── textures/                  optional: pictures drawn in place of the game's textures
+    └── <16 hex digits>.png
+```
+
+Nothing in a package runs as code: the game reads the level as one of its own, and the pictures are only drawn.
+
+## The archive
+
+- A zip file: each entry **stored** (method 0) or **deflated** (method 8). No encryption, no zip64, at most 4096
+  entries. Folder entries are ignored. A `\` in a name counts as `/`.
+- Whole file at most **32 MB** (`MAX_PACKAGE_BYTES`); one entry at most 32 MB unpacked, all entries together at most
+  64 MB unpacked.
+- Every entry's CRC-32 is checked.
+- The files may sit at the top of the archive or all inside one folder (a zip made from the package's folder):
+  the folder that holds `manifest.json` is the package's top. Entries outside it are ignored.
+- Names are compared without regard to case (`MANIFEST.JSON`, `Level/`, `Textures/` are fine).
+- Any other file is left alone: room for later formats and for tools (a preview, a loading picture, notes).
+- The extension is `.tbmap`; the game and the launcher look only at files with it.
+
+## manifest.json
+
+A UTF-8 JSON object (nesting at most 32 deep).
+
+```json
+{
+  "format": 1,
+  "id": "mattia.flat-quarry",
+  "version": "1.0.0",
+  "name": "Flat Quarry",
+  "author": "Mattia",
+  "description": "Quarrelsome Quarry without its cliffs",
+  "base": 6,
+  "modes": ["deathmatch", "capture"]
+}
+```
+
+| Key | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `format` | number | yes | 1. A package with a newer format than the game knows is left out (with a line in the log): the player needs a newer game. |
+| `id` | string | yes | The package's identity: `a-z`, `0-9`, `.`, `-`, `_`, at most 64 characters. Convention: `author.level-name`. Two packages with the same id: the second one read (by file name) is left out. A newer version of a level keeps its id. |
+| `version` | string | no | Free text (at most 32), shown in the launcher. Convention: `1.0.0`. |
+| `name` | string | no | The level's name (at most 64): the launcher, the waiting room, BATTLE SELECT. Missing: the id. |
+| `author` | string | no | At most 64 characters. |
+| `description` | string | no | At most 512 characters. |
+| `base` | integer | yes | The game's BATTLE SELECT map (0 to 45) the level stands in for (below). |
+| `modes` | list of strings | no | The battle types offered: `deathmatch`, `bombball`, `domination`, `capture`. Only those the base map has count. Missing or empty: all of the base map's. An unknown name makes the package invalid. |
+
+Control characters in the texts become spaces; longer texts are cut.
+
+### The base map
+
+A level does not stand alone: the game knows a map by its BATTLE SELECT number, and from that number it takes the
+world (crate contents, music, sky), the rules, the number of players and the battle types. `base` names that map; the
+package's level replaces its files while the custom level is picked, and nothing else of the base map changes.
+
+`base` = n is the game's BUDDIES.DAT level entry 512 + n in the level editor's numbering (the European disc,
+SCES-02986; entry 513 + n in the port's own count, 213 + n on the USA disc). The level editor's `--import` puts a
+package back as the edit of entry 512 + `base`.
+
+| base | map | base | map |
+| --- | --- | --- | --- |
+| 0 | Battle Hill | 25 | Temple Tantrum |
+| 6 | Quarrelsome Quarry | 31 | Space City |
+| 8 | Sphinx Jinx | 34 | Footie Loose |
+| 11 | Flock Rocking Bleats | 35-41 | Virtual Brutality ... Pork Scratchin' |
+| 17 | Ice Scream | 42-45 | Flog Raw ... That's Rubbish |
+| 21 | Chocks Wahay! | | (the launcher's table: `kMapNames`) |
+
+## The level
+
+The level is what the game reads for a map: the **BIND** of a BUDDIES.DAT level entry, 7 files in a fixed order.
+A package has it either way:
+
+**`level.bind`**: the BIND as it is.
+
+**`level/`**: the 7 files one by one, directly in `level/` (no subfolders). The game puts them together in its own
+order, by their names' endings:
+
+| # | File | What it is |
+| --- | --- | --- |
+| 1 | `<NAME>.TIM` | the ground's texture atlas (PlayStation TIM, 4 bpp, 1024 x 256: 64 x 64 cells, with CLUTs) |
+| 2 | `TIM.BND` | a BIND of more textures (objects, units) |
+| 3 | `MDL.BND` | a BIND of the 3D models (LOD) |
+| 4 | `<NAME>.PLD` | placements: spawns, bases, units, crates, turrets, AI paths |
+| 5 | `<NAME>.PND` | terrain: 65 x 65 heights, 64 x 64 tiles, object instances |
+| 6 | `<NAME>.CL2` | collision |
+| 7 | `<NAME>.PTH` | AI path grid (16416 bytes) |
+
+`<NAME>` is the level's internal name (`QUARRELSOMEQUARRY`); it must be the same for the four files that carry it.
+Exactly one file per ending; any other file in `level/` makes the package invalid. The file formats themselves are
+the game's, described in the level editor's `docs/FORMATS.md`.
+
+### BIND layout
+
+```
+offset  size   field
+0       4      "BIND"
+4       4      file count (u32, little-endian): 7
+8       40 x 7 table, per file: name (32 bytes, zero-padded, upper case, no path),
+               offset (u32, from the start of the BIND), size (u32)
+...            the files' data, in table order
+```
+
+As the game's own BINDs are laid out (`tbmap::make_bind`): the first file starts right after the table; each next one
+starts at the next multiple of 4 after the one before, plus a 4-byte gap; the BIND ends with the same alignment and
+gap. The game finds files by the table, so another layout still loads, but this one is byte-identical to the disc's.
+
+Checks: the BIND starts with `BIND`, has exactly 7 files, each inside it, and is at most **8 MB** (`MAX_LEVEL_BYTES`).
+The PC port gives the game 16 MB of RAM, so a level may be much bigger than the disc's (about 320 KB); the grid stays
+64 x 64 cells.
+
+Units: a level may place up to 24 humans and mechs (PLD block 6) and list 64 units to load; past that a unit is left
+out. In battles the game places no PLD block-6 units for now.
+
+## textures/
+
+Optional pictures drawn by the hardware renderer in place of the game's texels while the level is picked
+(`runtime/texpack.h`). Each is `textures/<hash>.png`:
+
+- `<hash>`: 16 lower-case hex digits, the 64-bit hash of the texels it replaces. The renderer hashes the 64 x 64 texel
+  square of the texture page that holds what a primitive draws (or the primitive's own box when it crosses squares),
+  with 6 texels of its edge repeated around it, as straight RGBA8 colours after the CLUT
+  (`ai_up::hash`, `runtime/ai_upscale.cpp`). Do not compute it by hand: run the game with
+  `TB_TEXTURE_DUMP=<folder>` and it writes every square it draws as `<hash>.png`; redraw those and keep their names.
+- The PNG: 8-bit grey, grey + alpha, RGB, RGBA or palette (1 to 8 bits), not interlaced, any size: it covers the same
+  square, scaled (a 256 x 256 picture over a 64 x 64 square shows its detail at resolution scale 4).
+- Alpha: opaque or not at 50% (the game's texels have nothing in between).
+- A package's pictures win over the `textures/` folder next to the game. Other names in `textures/` are ignored; a PNG
+  that cannot be read counts as none (one line in the log).
+
+Pictures change only what is drawn, never the game's memory.
+
+## How the port uses a package
+
+1. **At start** the game reads every `.tbmap` in `maps/` next to it (`TB_MAPS`: another folder), sorted by file name.
+   A package that fails a check above is left out with a line in the log (`cd: custom level ... left out: <why>`).
+2. **BATTLE SELECT** lists them after the game's maps: the first package is file 48, the next 49 and so on. The
+   name shows when the game's map-label letters have it (A D E F G H I L M N O P R S T U), else the base map's name.
+3. **When one is picked**, the base map's entry in the game's copy of the BUDDIES.DAT index (in RAM: `0x80043B60` USA,
+   `0x800450E4` European) points at sectors past the end of the disc, and the CD emulation serves the package's BIND
+   from there. Its pictures go to the renderer. Nothing is written to the disc image.
+4. **The launcher** (Maps page) lists the same folder: name, version, author, base map, battle types, level size,
+   pictures; Add from file copies a package in as `<id>.tbmap` (replacing one with the same id), Remove deletes it,
+   Play opens it against the computer, Edit opens it in the level editor.
+
+## Online
+
+- A package is known by the **FNV-1a 64-bit hash of the whole `.tbmap` file** (`tbmap::fnv`): two files are the same
+  level only if they are byte-identical. Pictures are part of the file, so they are part of the hash.
+- The host picks a custom level in the launcher's waiting room. Every player whose `maps/` lacks that hash asks the
+  host for it (`P_PACKNEED`) and gets it in 1 KB chunks (`P_PACK`, through the match server's relay when needed); it
+  is saved as `maps/<id>.tbmap`. Start waits until every player has it.
+- During the session BATTLE SELECT offers that level alone, at file 48 and at the same sectors on every machine, so
+  every game computes the same. Afterwards each machine has its own levels again.
+- The disc check that decides who can play together does not include `maps/`: players with different custom levels
+  meet in the same rooms.
+
+## Making one
+
+- **The level editor**: Save, then Export .tbmap (`tools/tb_tbmap.py <entry> <out.tbmap> --name ... --author ...`).
+  It writes `level/`, takes the edited level (`mods/<entry>/`) and its `textures/`, and `base` = entry - 512. A level
+  brought in with `--import` (the launcher's Edit) keeps its id, name and author, so the export replaces it.
+- **By hand**: `python tools/tbmap_pack.py <folder> <file.tbmap>` packs a folder holding `manifest.json`, `level/` or
+  `level.bind`, and `textures/`; `--show <file.tbmap>` lists what one holds.
+
+## Not in format 1
+
+Room left for later formats (a game of format 1 leaves those packages out rather than misreading them): maps bigger
+than 64 x 64 cells, a level's own loading picture and preview, rules of its own, more than 4 players' variants, units
+in battles, and custom logic.

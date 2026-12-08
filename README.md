@@ -81,6 +81,22 @@ direct connection fails. You can also run your own ([server/](server/)) or conne
 > the same version of the game. Windows with Mac and Windows with Linux are tested; Linux with Mac is not yet. More in the
 > [players' guide](docs/PLAYING.md).
 
+## Custom levels and the level editor
+
+Custom levels are `.tbmap` files in the `maps` folder next to the game: BATTLE SELECT lists them after the game's
+maps, and online the host's level goes to the players that lack it before the battle.
+
+A `.tbmap` is a zip holding `manifest.json` (id, name, author, the game's map it stands in for, battle types), the
+level (`level.bind`, or its 7 files in `level/`: textures, models, placements, terrain, collision, AI paths) and
+optional `textures/` (pictures drawn in place of the game's textures). Nothing in it runs as code; a level can be up
+to 8 MB, far more than the disc's.
+
+- The launcher's **Maps** page adds (from a file), removes, plays and edits them.
+- The launcher's **Editor** page downloads the [level editor](https://github.com/mattiadelfranco/teambuddies-level-editor)
+  with everything it needs and opens it in the browser; Export .tbmap puts the level on the Maps page.
+- More: [docs/CUSTOM_LEVELS.md](docs/CUSTOM_LEVELS.md) (using them) and
+  [docs/TBMAP_FORMAT.md](docs/TBMAP_FORMAT.md) (the format, for tools).
+
 ## Building
 
 C++17: Visual Studio 2022 Build Tools with `build.bat` on Windows, GCC or Clang and SDL 3.4 with `build.sh` on Linux,

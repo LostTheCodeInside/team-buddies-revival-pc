@@ -346,8 +346,8 @@ bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit) {
     return inf.run();
 }
 
-bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::vector<u8>>>& files, std::string& err) {
-    files.clear();
+bool unzip_each(const std::vector<u8>& zip, u32 max_files, u64 max_bytes,
+                const std::function<bool(const std::string&, u32, std::vector<u8>&)>& fn, std::string& err) {
     const size_t n = zip.size();
     if (n < 22) { err = "not a zip file"; return false; }
     // the end of central directory record: the last "PK\5\6" with room for its comment
@@ -357,21 +357,20 @@ bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::v
         if (e == 0 || n - e > 22 + 65535) { err = "not a zip file"; return false; }
     }
     const u32 count = rd16(&zip[e + 10]), dir_size = rd32(&zip[e + 12]), dir_at = rd32(&zip[e + 16]);
-    if ((u64)dir_at + dir_size > e || count > 4096) { err = "a damaged zip file"; return false; }
-    u64 total = 0;
+    if ((u64)dir_at + dir_size > e || count > max_files) { err = count > max_files ? "too many files" : "a damaged zip file"; return false; }
     for (size_t at = dir_at, i = 0; i < count; i++) {
         if (at + 46 > e || rd32(&zip[at]) != 0x02014B50u) { err = "a damaged zip file"; return false; }
-        const u32 flags = rd16(&zip[at + 8]), method = rd16(&zip[at + 10]), crc = rd32(&zip[at + 16]);
+        const u32 made_by = rd16(&zip[at + 4]), flags = rd16(&zip[at + 8]), method = rd16(&zip[at + 10]), crc = rd32(&zip[at + 16]);
         const u32 csize = rd32(&zip[at + 20]), usize = rd32(&zip[at + 24]);
-        const u32 nl = rd16(&zip[at + 28]), xl = rd16(&zip[at + 30]), cl = rd16(&zip[at + 32]), local = rd32(&zip[at + 42]);
+        const u32 nl = rd16(&zip[at + 28]), xl = rd16(&zip[at + 30]), cl = rd16(&zip[at + 32]), attr = rd32(&zip[at + 38]);
+        const u32 local = rd32(&zip[at + 42]);
         if (at + 46 + nl > e) { err = "a damaged zip file"; return false; }
         std::string name((const char*)&zip[at + 46], nl);
         at += 46 + (size_t)nl + xl + cl;
         if (name.empty() || name.back() == '/') continue;   // a folder
         if (flags & 1) { err = name + " is encrypted"; return false; }
         if (method != 0 && method != 8) { err = name + ": unsupported compression (only stored or deflated)"; return false; }
-        total += usize;
-        if (usize > MAX_PACKAGE_BYTES || total > 2ull * MAX_PACKAGE_BYTES) { err = name + " is too big"; return false; }
+        if (usize > max_bytes) { err = name + " is too big"; return false; }
         if ((u64)local + 30 > n || rd32(&zip[local]) != 0x04034B50u) { err = "a damaged zip file"; return false; }
         const size_t data = (size_t)local + 30 + rd16(&zip[local + 26]) + rd16(&zip[local + 28]);
         if ((u64)data + csize > n) { err = "a damaged zip file"; return false; }
@@ -386,9 +385,21 @@ bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::v
         }
         if (crc32(out.data(), out.size()) != crc) { err = name + ": damaged (CRC)"; return false; }
         for (char& ch : name) if (ch == '\\') ch = '/';
-        files.emplace_back(name, std::move(out));
+        const u32 mode = (made_by >> 8) == 3 ? attr >> 16 : 0;   // made on Unix: the file's mode in the high half
+        if (!fn(name, mode, out)) return false;
     }
     return true;
+}
+
+bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::vector<u8>>>& files, std::string& err) {
+    files.clear();
+    u64 total = 0;
+    return unzip_each(zip, 4096, MAX_PACKAGE_BYTES, [&](const std::string& name, u32, std::vector<u8>& data) {
+        total += data.size();
+        if (total > 2ull * MAX_PACKAGE_BYTES) { err = name + " is too big"; return false; }
+        files.emplace_back(name, std::move(data));
+        return true;
+    }, err);
 }
 
 std::vector<u8> make_bind(const std::vector<std::pair<std::string, std::vector<u8>>>& files) {
