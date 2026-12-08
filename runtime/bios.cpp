@@ -9,6 +9,52 @@
 static inline u32 rd32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
 static inline void wr32(u32 a, u32 v) { memcpy(g_ram + (a & 0x1FFFFC), &v, 4); }
 static inline u8* ptr(u32 a) { return g_ram + (a & 0x1FFFFF); }
+// memory calls with lengths from the game: a range past the top of RAM goes on at its start (RAM addresses wrap),
+// at most the whole RAM, never past g_ram
+static const u32 RAM_BYTES = 0x200000;
+static bool ram_flat(u32 a, u32 n) { return (u64)(a & 0x1FFFFF) + n <= RAM_BYTES; }
+static void ram_get(void* dst, u32 a, u32 n) {
+    for (u8* d = (u8*)dst; n;) {
+        const u32 o = a & 0x1FFFFF, k = std::min(n, RAM_BYTES - o);
+        memcpy(d, g_ram + o, k);
+        d += k; a += k; n -= k;
+    }
+}
+static void ram_put(u32 a, const void* src, u32 n) {
+    for (const u8* s = (const u8*)src; n;) {
+        const u32 o = a & 0x1FFFFF, k = std::min(n, RAM_BYTES - o);
+        memcpy(g_ram + o, s, k);
+        s += k; a += k; n -= k;
+    }
+}
+static void ram_fill(u32 a, int v, u32 n) {
+    for (n = std::min(n, RAM_BYTES); n;) {
+        const u32 o = a & 0x1FFFFF, k = std::min(n, RAM_BYTES - o);
+        memset(g_ram + o, v, k);
+        a += k; n -= k;
+    }
+}
+static void ram_move(u32 to, u32 from, u32 n) {
+    n = std::min(n, RAM_BYTES);
+    if (ram_flat(to, n) && ram_flat(from, n)) return void(memmove(ptr(to), ptr(from), n));
+    std::vector<u8> t(n);
+    ram_get(t.data(), from, n);
+    ram_put(to, t.data(), n);
+}
+static int ram_cmp(u32 a, u32 b, u32 n) {
+    n = std::min(n, RAM_BYTES);
+    if (ram_flat(a, n) && ram_flat(b, n)) return memcmp(ptr(a), ptr(b), n);
+    for (u32 i = 0; i < n; i++)
+        if (*ptr(a + i) != *ptr(b + i)) return *ptr(a + i) < *ptr(b + i) ? -1 : 1;
+    return 0;
+}
+static void print_ram(u32 a, u32 n) { // a write() to stdout: into the log
+    char b[4097];
+    n = std::min<u32>(n, 4096);
+    ram_get(b, a, n);
+    b[n] = 0;
+    plog("%s", b);
+}
 static std::string rdstr(u32 a, size_t max = 256) {
     std::string s;
     for (size_t i = 0; i < max; i++) { char ch = (char)mem_read8(a + (u32)i); if (!ch) break; s += ch; }
@@ -243,8 +289,13 @@ static s32 card_rw(int fdn, u32 buf, u32 len, bool write) {
     while (done + 128 <= len && cf.pos < cf.size) {
         u32 fr = card_frame_of(cf, cf.pos);
         if (fr == 0xFFFFFFFF) break;
-        if (write) card_write_frame(cf.slot, fr, ptr(buf + done));
-        else card_read_frame(cf.slot, fr, ptr(buf + done));
+        u8 f[128];
+        if (write) {
+            ram_get(f, buf + done, 128);
+            card_write_frame(cf.slot, fr, f);
+        } else if (card_read_frame(cf.slot, fr, f)) {
+            ram_put(buf + done, f, 128);
+        }
         done += 128;
         cf.pos += 128;
     }
@@ -257,8 +308,8 @@ static s32 card_rw(int fdn, u32 buf, u32 len, bool write) {
 static u32 fill_dirent(int slot, int n, u32 de) {
     u8 f[128];
     dir_frame(slot, n, f);
-    memset(ptr(de), 0, 40);
-    memcpy(ptr(de), f + 10, 20);
+    ram_fill(de, 0, 40);
+    ram_put(de, f + 10, 20);
     u32 sz;
     memcpy(&sz, f + 4, 4);
     wr32(de + 0x14, 0x50);
@@ -313,8 +364,11 @@ static void pad_update() {
     if (s_pad_started) {
         for (int port = 0; port < 2; port++) {
             if (!s_pad_buf[port]) continue;
-            u8* d = ptr(s_pad_buf[port]);
-            if (port == 0 && g_settings.multitap && s_pad_len[port] >= 34) {
+            const bool tap = port == 0 && g_settings.multitap && s_pad_len[port] >= 34;
+            const u32 len = tap ? 34 : 4;
+            u8 d[34];
+            ram_get(d, s_pad_buf[port], len);
+            if (tap) {
                 d[0] = 0x00;
                 d[1] = 0x80;
                 for (int k = 0; k < 4; k++) {
@@ -325,6 +379,7 @@ static void pad_update() {
             } else {
                 write_pad(d, g_pads[port]);
             }
+            ram_put(s_pad_buf[port], d, len);
         }
     }
     if (s_old_pad_buf) {
@@ -435,8 +490,8 @@ void bios_boot(const std::vector<u8>& exe) {
     u32 baddr = *(u32*)&exe[0x28], bsize = *(u32*)&exe[0x2C];
     u32 sp = *(u32*)&exe[0x30] ? *(u32*)&exe[0x30] + *(u32*)&exe[0x34] : 0x801FFFF0;
     if (tsize > exe.size() - 0x800) tsize = (u32)exe.size() - 0x800;
-    memcpy(ptr(taddr), &exe[0x800], tsize);
-    if (bsize) memset(ptr(baddr), 0, bsize);
+    ram_put(taddr, &exe[0x800], tsize);
+    ram_fill(baddr, 0, bsize);
     g_cpu.r[28] = gp;
     g_cpu.r[29] = sp;
     g_cpu.r[30] = sp;
@@ -451,35 +506,45 @@ static void bios_a0(CPU* c, u32 fn) {
     u32& v0 = c->r[2];
     switch (fn) {
     case 0x00: v0 = (u32)card_open(rdstr(a0), a1); break;
-    case 0x03: if (a0 == 1) { plog("%.*s", (int)std::min<u32>(a2, 4096), (const char*)ptr(a1)); v0 = a2; } else v0 = (u32)card_rw((int)a0, a1, a2, true); break;
+    case 0x03: if (a0 == 1) { print_ram(a1, a2); v0 = a2; } else v0 = (u32)card_rw((int)a0, a1, a2, true); break;
     case 0x04: if (a0 < 16) s_fd[a0].open = false; v0 = a0; break;
     case 0x0E: v0 = (u32)abs((s32)a0); break;
     case 0x10: v0 = (u32)atoi(rdstr(a0).c_str()); break;
-    case 0x15: { std::string s = rdstr(a0) + rdstr(a1); memcpy(ptr(a0), s.c_str(), s.size() + 1); v0 = a0; break; }
+    case 0x15: {
+        std::string s = rdstr(a0) + rdstr(a1);
+        ram_put(a0, s.c_str(), (u32)s.size() + 1);
+        v0 = a0;
+        break;
+    }
     case 0x17: v0 = (u32)strcmp(rdstr(a0).c_str(), rdstr(a1).c_str()); break;
     case 0x18: v0 = (u32)strncmp(rdstr(a0).c_str(), rdstr(a1).c_str(), a2); break;
-    case 0x19: { std::string s = rdstr(a1); memcpy(ptr(a0), s.c_str(), s.size() + 1); v0 = a0; break; }
-    case 0x1A: { std::string s = rdstr(a1); for (u32 i = 0; i < a2; i++) ptr(a0)[i] = i < s.size() ? s[i] : 0; v0 = a0; break; }
+    case 0x19: { std::string s = rdstr(a1); ram_put(a0, s.c_str(), (u32)s.size() + 1); v0 = a0; break; }
+    case 0x1A: {
+        std::string s = rdstr(a1);
+        for (u32 i = 0; i < std::min(a2, RAM_BYTES); i++) *ptr(a0 + i) = i < s.size() ? s[i] : 0;
+        v0 = a0;
+        break;
+    }
     case 0x1B: v0 = (u32)rdstr(a0, 0x100000).size(); break;
     case 0x25: v0 = (u32)toupper((int)(a0 & 0xFF)); break;
     case 0x26: v0 = (u32)tolower((int)(a0 & 0xFF)); break;
-    case 0x27: memmove(ptr(a1), ptr(a0), a2); break;
-    case 0x28: memset(ptr(a0), 0, a1); break;
-    case 0x29: v0 = (u32)memcmp(ptr(a0), ptr(a1), a2); break;
-    case 0x2A: memmove(ptr(a0), ptr(a1), a2); v0 = a0; break;
-    case 0x2B: memset(ptr(a0), (int)(a1 & 0xFF), a2); v0 = a0; break;
-    case 0x2C: memmove(ptr(a0), ptr(a1), a2); v0 = a0; break;
-    case 0x2D: v0 = (u32)memcmp(ptr(a0), ptr(a1), a2); break;
+    case 0x27: ram_move(a1, a0, a2); break;
+    case 0x28: ram_fill(a0, 0, a1); break;
+    case 0x29: v0 = (u32)ram_cmp(a0, a1, a2); break;
+    case 0x2A: ram_move(a0, a1, a2); v0 = a0; break;
+    case 0x2B: ram_fill(a0, (int)(a1 & 0xFF), a2); v0 = a0; break;
+    case 0x2C: ram_move(a0, a1, a2); v0 = a0; break;
+    case 0x2D: v0 = (u32)ram_cmp(a0, a1, a2); break;
     case 0x2F: { static u32 seed = 0x24040001; seed = seed * 1103515245 + 12345; v0 = (seed >> 16) & 0x7FFF; break; }
     case 0x33: v0 = heap_malloc(a0); break;
     case 0x34: heap_free(a0); break;
-    case 0x37: v0 = heap_malloc(a0 * a1); if (v0) memset(ptr(v0), 0, a0 * a1); break;
+    case 0x37: v0 = heap_malloc(a0 * a1); if (v0) ram_fill(v0, 0, a0 * a1); break;
     case 0x38: {
         if (!a0) { v0 = heap_malloc(a1); break; }
         if (!a1) { heap_free(a0); v0 = 0; break; }
         u32 old = heap_size(a0);
         u32 n = heap_malloc(a1);
-        if (n) { memmove(ptr(n), ptr(a0), old < a1 ? old : a1); heap_free(a0); }
+        if (n) { ram_move(n, a0, old < a1 ? old : a1); heap_free(a0); }
         v0 = n;
         break;
     }
@@ -547,8 +612,8 @@ static void bios_b0(CPU* c, u32 fn) {
     case 0x0D: if (s_events[a0 & 31].status != EvStUNUSED) s_events[a0 & 31].status = EvStWAIT; v0 = 1; break;
     case 0x12: // InitPAD
         s_pad_buf[0] = a0; s_pad_len[0] = a1; s_pad_buf[1] = a2; s_pad_len[1] = a3;
-        if (a0) memset(ptr(a0), 0xFF, a1);
-        if (a2) memset(ptr(a2), 0xFF, a3);
+        if (a0) ram_fill(a0, 0xFF, a1);
+        if (a2) ram_fill(a2, 0xFF, a3);
         v0 = 1;
         break;
     case 0x13: // StartPAD
@@ -583,7 +648,7 @@ static void bios_b0(CPU* c, u32 fn) {
     }
     case 0x34: v0 = (u32)card_rw((int)a0, a1, a2, false); break;
     case 0x35:
-        if (a0 == 1) { plog("%.*s", (int)std::min<u32>(a2, 4096), (const char*)ptr(a1)); v0 = a2; break; } // stdout
+        if (a0 == 1) { print_ram(a1, a2); v0 = a2; break; } // stdout
         v0 = (u32)card_rw((int)a0, a1, a2, true);
         break;
     case 0x36: if (a0 < 16) s_fd[a0].open = false; v0 = a0; break;
@@ -636,14 +701,18 @@ static void bios_b0(CPU* c, u32 fn) {
     case 0x4C: s_card_started = false; v0 = 1; break; // StopCARD
     case 0x4E: { // write_card_sector(port, sector, src)
         int slot = (a0 >> 4) & 1;
-        v0 = card_present(slot) && card_write_frame(slot, (int)a1, ptr(a2)) ? 1 : 0;
+        u8 f[128];
+        ram_get(f, a2, 128);
+        v0 = card_present(slot) && card_write_frame(slot, (int)a1, f) ? 1 : 0;
         queue_card_event(v0 ? EvSpIOE : EvSpTIMOUT);
         v0 = 1;
         break;
     }
     case 0x4F: { // read_card_sector(port, sector, dst)
         int slot = (a0 >> 4) & 1;
-        v0 = card_present(slot) && card_read_frame(slot, (int)a1, ptr(a2)) ? 1 : 0;
+        u8 f[128];
+        v0 = card_present(slot) && card_read_frame(slot, (int)a1, f) ? 1 : 0;
+        if (v0) ram_put(a2, f, 128);
         queue_card_event(v0 ? EvSpIOE : EvSpTIMOUT);
         v0 = 1;
         break;

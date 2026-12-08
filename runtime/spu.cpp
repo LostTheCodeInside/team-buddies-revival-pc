@@ -154,20 +154,25 @@ static void key_off(int i) {
 }
 
 // ---------------------------------------------------------------- reverb
+// the reverb address `off` away from the current one (negative for "mX - 2" and "mX - dX" below), wrapped inside the
+// buffer (base up to the end of sound RAM). Wrapped on the signed distance: as unsigned, an address below the buffer's
+// start landed in the wrong place unless the buffer's size was a power of two. 0x80000 = no buffer.
+static inline u32 rv_addr(u32 off) {
+    const u32 base = (u32)R(0x1A2) << 3;
+    const s32 size = (s32)(0x80000 - base);
+    if (size <= 0) return 0x80000;
+    s32 d = ((s32)(s_rev_addr - base) + (s32)off) % size;
+    if (d < 0) d += size;
+    return base + (u32)d;
+}
 static inline s16 rv_read(u32 off) {
-    u32 base = (u32)R(0x1A2) << 3;
-    u32 a = s_rev_addr + off;
-    u32 size = 0x80000 - base;
-    if (size == 0) return 0;
-    a = base + ((a - base) % size);
+    const u32 a = rv_addr(off);
+    if (a >= 0x80000) return 0;
     return *(s16*)(s_ram + (a & 0x7FFFE));
 }
 static inline void rv_write(u32 off, s32 v) {
-    u32 base = (u32)R(0x1A2) << 3;
-    u32 a = s_rev_addr + off;
-    u32 size = 0x80000 - base;
-    if (size == 0) return;
-    a = base + ((a - base) % size);
+    const u32 a = rv_addr(off);
+    if (a >= 0x80000) return;
     *(s16*)(s_ram + (a & 0x7FFFE)) = (s16)std::clamp(v, -32768, 32767);
 }
 static inline s32 mul(s32 a, s32 b) { return (a * b) >> 15; }

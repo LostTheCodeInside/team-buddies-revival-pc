@@ -6,6 +6,10 @@
 - European disc (SCES-02986) support, experimental. Thanks Mattia!
 - The other European disc (SCES-01923, English/French/German), experimental.
 
+### Fixed
+- Saving no longer stutters the game, and a save finished right before quitting is kept.
+- Reverb no longer reads the wrong spot in sound memory with some room sizes.
+
 ## 0.10.0 - 2026-12-07
 
 ### Added

@@ -376,11 +376,18 @@ static void dma_run(int n) {
         break;
     }
         break;
-    case 4: // SPU
-        if (from_ram) spu_dma_write(g_ram + addr, words * 4);
-        else spu_dma_read(g_ram + addr, words * 4);
+    case 4: { // SPU: a transfer past the top of RAM goes on at its start (RAM addresses wrap), never past g_ram
+        u64 left = (u64)words * 4;
+        for (u32 at = addr; left;) {
+            const u32 room = 0x200000 - at, n = left < room ? (u32)left : room;
+            if (from_ram) spu_dma_write(g_ram + at, n);
+            else spu_dma_read(g_ram + at, n);
+            left -= n;
+            at = (at + n) & 0x1FFFFC;
+        }
         addr += words * 4;
         break;
+    }
     case 6: // ordering table clear
         for (u32 k = 0; k < words; k++) {
             w32(addr, k == words - 1 ? 0x00FFFFFF : ((addr - 4) & 0x1FFFFF));

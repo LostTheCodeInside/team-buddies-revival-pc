@@ -3,11 +3,18 @@
 //   savedata\SLUS-00869\card2\<PS1 file name>.bin    card 2
 //   ...\backup\<PS1 file name>.bin                   the previous version of a save the game overwrote or deleted
 // The card image is assembled from those files at start. Game writes go to the image; once the game has
-// stopped writing for half a second (and at exit) the changed saves are written back (temp file + rename).
+// stopped writing for half a second (and at exit) the changed saves are written back (temp file + rename), on a
+// thread of its own.
 // An old memcards\cardN.mcd is split into files once and kept as cardN.mcd.migrated.
 #include "psx.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -18,15 +25,20 @@
 
 // the save folder is named after the game's code (rec.h game_code(): SLUS-00869 for the USA disc)
 static const int FRAME = 128, BLOCK = 8192, CARD_SIZE = 128 * 1024, SYNC_DELAY = 30; // vblanks
+// at quit, a card written less than this many vblanks ago may be in the middle of a save (the game writes a save's
+// sectors 6-10 vblanks apart, measured): it is not written then
+static const int QUIT_QUIET = 20;
+static const int QUIT_WAIT_MS = 2000; // the longest a quit waits for a save being written (a stuck disk)
 
 struct Slot {
     std::vector<u8> img;
     std::string dir;              // this card's save folder; empty = memory only (online client)
     std::string legacy;           // an .mcd that could not be split: written through as before
-    std::set<std::string> files;  // saves known to be on disk (only these may be moved to backup)
     int dirty = 0;                // vblanks since the last game write, 0 = nothing pending
 };
 static Slot s_slot[2];
+// saves known to be on disk (only these may be moved to backup): the I/O thread's while it runs (card_init stops it)
+static std::set<std::string> s_files[2];
 
 static void checksum(u8* f) {
     u8 x = 0;
@@ -168,10 +180,17 @@ static bool to_backup(const std::string& dir, const std::string& file) {
     return file_move(dir + PATH_SEP + file, dir + PATH_SEP "backup" PATH_SEP + file, MOVE_ANY_VOLUME);
 }
 
+// what a write-back has to say: handed to the game's thread (the log is written from there only)
+struct Out {
+    std::vector<std::pair<bool, std::string>> lines; // true: logged once per run
+    bool failed = false;                              // the "could not save" notice is due
+    void line(bool once, const std::string& s) { lines.emplace_back(once, s); }
+};
+
 // a save that could not be written (a locked file, a full disk): in the log and on screen
-static void save_failed(int s, const char* what, const std::string& path) {
-    plog("card %d: %s %s\n", s + 1, what, path.c_str());
-    notice_show("Could not save to the memory card.\nThe log says which file.", 8);
+static void save_failed(Out& out, int s, const char* what, const std::string& path) {
+    out.line(false, "card " + std::to_string(s + 1) + ": " + what + " " + path + "\n");
+    out.failed = true;
 }
 
 // a whole save as the game writes it: 1 to 15 blocks, the first starting with the title frame ("SC")
@@ -179,18 +198,20 @@ static bool save_ok(const std::vector<u8>& d) {
     return !d.empty() && d.size() % BLOCK == 0 && d.size() <= 15u * BLOCK && d[0] == 'S' && d[1] == 'C';
 }
 
-// card image -> files: changed saves rewritten, saves the game deleted moved to backup
-static void sync(int s) {
-    Slot& sl = s_slot[s];
-    sl.dirty = 0;
-    if (sl.dir.empty()) return;
+// card image -> files: changed saves rewritten, saves the game deleted moved to backup (on the I/O thread)
+struct Job { int slot; std::vector<u8> img; std::string dir; };
+static void write_back(const Job& j, Out& out) {
+    const int s = j.slot;
+    const std::string& dir = j.dir;
+    const std::string card = "card " + std::to_string(s + 1) + ": ";
+    std::set<std::string>& files = s_files[s];
     std::vector<Save> saves;
     std::set<std::string> bad;
-    if (!parse(sl.img, saves, bad)) { log_once("card-unreadable", "card %d: directory unreadable, saves not written\n", s + 1); return; }
-    make_dirs(sl.dir);
+    if (!parse(j.img, saves, bad)) { out.line(true, card + "directory unreadable, saves not written\n"); return; }
+    make_dirs(dir);
     std::set<std::string> now;
     for (const Save& v : saves) {
-        std::string file = encode(v.name) + ".bin", path = sl.dir + PATH_SEP + file;
+        std::string file = encode(v.name) + ".bin", path = dir + PATH_SEP + file;
         now.insert(v.name);
         std::vector<u8> old;
         bool had = read_file(path, old);
@@ -200,29 +221,29 @@ static void sync(int s) {
             // the old file back (the new one stays in <file>.new); a crash in between leaves <file>.new too, and
             // the next start finishes the swap (load).
             std::string tmp = path + ".new";
-            if (!write_atomic(tmp, v.data)) { save_failed(s, "cannot write", path); continue; }
-            const bool kept = to_backup(sl.dir, file);
+            if (!write_atomic(tmp, v.data)) { save_failed(out, s, "cannot write", path); continue; }
+            const bool kept = to_backup(dir, file);
             if (!file_move(tmp, path, MOVE_DURABLE)) {
-                if (kept) file_move(sl.dir + PATH_SEP "backup" PATH_SEP + file, path, MOVE_ANY_VOLUME | MOVE_DURABLE);
-                save_failed(s, "cannot replace", path);
+                if (kept) file_move(dir + PATH_SEP "backup" PATH_SEP + file, path, MOVE_ANY_VOLUME | MOVE_DURABLE);
+                save_failed(out, s, "cannot replace", path);
                 continue;
             }
         } else if (!write_atomic(path, v.data)) {
-            save_failed(s, "cannot write", path);
+            save_failed(out, s, "cannot write", path);
             continue;
         } else {
             file_delete(path + ".new"); // an older version a failed swap left: not to be finished at the next start
         }
-        plog("card %d: saved %s (%d blocks)\n", s + 1, v.name.c_str(), (int)(v.data.size() / BLOCK));
+        out.line(false, card + "saved " + v.name + " (" + std::to_string(v.data.size() / BLOCK) + " blocks)\n");
     }
-    for (const std::string& n : sl.files)
+    for (const std::string& n : files)
         if (!now.count(n) && !bad.count(n)) {
-            to_backup(sl.dir, encode(n) + ".bin");
-            file_delete(sl.dir + PATH_SEP + encode(n) + ".bin.new");
-            plog("card %d: %s deleted by the game (moved to backup)\n", s + 1, n.c_str());
+            to_backup(dir, encode(n) + ".bin");
+            file_delete(dir + PATH_SEP + encode(n) + ".bin.new");
+            out.line(false, card + n + " deleted by the game (moved to backup)\n");
         }
     now.insert(bad.begin(), bad.end());
-    sl.files = now;
+    files = now;
 }
 
 // files -> card image (sorted by name, so the layout is the same every run)
@@ -255,12 +276,12 @@ static void load(int s) {
     }
     std::sort(saves.begin(), saves.end(), [](const Save& a, const Save& b) { return a.name < b.name; });
     size_t placed = build(sl.img, saves);
-    sl.files.clear();
+    s_files[s].clear();
     // only saves that made it onto the card can be treated as deleted later
     std::vector<Save> on;
     std::set<std::string> bad;
     parse(sl.img, on, bad);
-    for (const Save& v : on) sl.files.insert(v.name);
+    for (const Save& v : on) s_files[s].insert(v.name);
     if (placed < saves.size()) plog("card %d: %d saves did not fit on the 15-block card and stay on disk only\n", s + 1, (int)(saves.size() - placed));
 }
 
@@ -284,7 +305,120 @@ static bool migrate(int s, const std::string& root, const std::string& mcd) {
     return true;
 }
 
+// ---------------------------------------------------------------- the I/O thread
+// A save written to disk (temp file, fsync, rename, backup) takes 30-150 ms on a slow disk or SD card: that is done on
+// a thread of its own, so the game never waits for it. Jobs run one after another, in the order given; a job not
+// started yet is replaced by a newer image of the same card (each job writes a whole card: the files end up the same).
+// card_flush waits for all of them. Their log lines and the notice are handed back to the game's thread.
+struct Io {
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<Job> q;
+    Out out;                       // not yet handed back
+    std::atomic<bool> news{false}; // out has something
+    bool stop = false, done = true; // done: io_main has returned
+    std::condition_variable ended;  // done set
+    std::thread t;                  // touched by the game's thread only
+};
+static Io* const s_io = new Io; // never destroyed (plat_exit ends the program without static destructors)
+
+static void io_publish() { // game thread
+    Out o;
+    {
+        std::lock_guard<std::mutex> lk(s_io->m);
+        std::swap(o, s_io->out);
+        s_io->news.store(false, std::memory_order_relaxed);
+    }
+    for (const auto& l : o.lines) {
+        if (l.first) log_once("card-unreadable", "%s", l.second.c_str());
+        else plog("%s", l.second.c_str());
+    }
+    if (o.failed) notice_show("Could not save to the memory card.\nThe log says which file.", 8);
+}
+
+static void io_hand_back(const Out& o) { // with s_io->m held
+    s_io->out.lines.insert(s_io->out.lines.end(), o.lines.begin(), o.lines.end());
+    s_io->out.failed |= o.failed;
+    if (!o.lines.empty() || o.failed) s_io->news.store(true, std::memory_order_release);
+}
+
+static void io_main() {
+    std::unique_lock<std::mutex> lk(s_io->m);
+    for (;;) {
+        s_io->cv.wait(lk, [] { return s_io->stop || !s_io->q.empty(); });
+        if (s_io->q.empty()) { // stopped, nothing left
+            s_io->done = true;
+            s_io->ended.notify_all();
+            return;
+        }
+        Job j = std::move(s_io->q.front());
+        s_io->q.pop_front();
+        lk.unlock();
+        Out o;
+        write_back(j, o);
+        lk.lock();
+        io_hand_back(o);
+    }
+}
+
+static void io_submit(Job&& j) { // game thread
+    std::unique_lock<std::mutex> lk(s_io->m);
+    for (Job& w : s_io->q)
+        if (w.slot == j.slot) { w = std::move(j); return; } // that card still waiting: its newer image instead
+    s_io->q.push_back(std::move(j));
+    if (!s_io->t.joinable()) { // not running: the queue held nothing before this job
+        s_io->stop = false;
+        s_io->done = false;
+        try {
+            s_io->t = std::thread(io_main);
+        } catch (const std::exception&) { // no thread to be had: written here, as before
+            s_io->done = true;
+            Job k = std::move(s_io->q.back());
+            s_io->q.pop_back();
+            lk.unlock();
+            Out o;
+            write_back(k, o);
+            lk.lock();
+            io_hand_back(o);
+            return;
+        }
+    }
+    s_io->cv.notify_one();
+}
+
+// game thread: every job done and the thread ended (the next job starts it again). wait_ms >= 0 (quit only: the
+// program ends right after): at most that long; a write still running then is left to finish on its own or to be
+// cut off by the exit (temp file + rename: the files on disk stay whole)
+static void io_finish(int wait_ms = -1) {
+    if (s_io->t.joinable()) {
+        std::unique_lock<std::mutex> lk(s_io->m);
+        s_io->stop = true;
+        s_io->cv.notify_one();
+        bool ended = true;
+        if (wait_ms < 0) s_io->ended.wait(lk, [] { return s_io->done; });
+        else ended = s_io->ended.wait_for(lk, std::chrono::milliseconds(wait_ms), [] { return s_io->done; });
+        lk.unlock();
+        if (ended) {
+            s_io->t.join();
+        } else {
+            s_io->t.detach();
+            plog("card: a save was still being written after %d ms: not waited for any longer (the files on disk "
+                 "stay whole)\n", wait_ms);
+        }
+    }
+    io_publish();
+}
+
+// the game stopped writing: the card as it is now goes to the I/O thread
+static void sync(int s) {
+    Slot& sl = s_slot[s];
+    sl.dirty = 0;
+    if (sl.dir.empty()) return;
+    io_submit(Job{s, sl.img, sl.dir});
+}
+
 void card_init(const std::string& root, const std::string& legacy_dir) {
+    io_finish(); // a write-back still running ends first: the cards are read again
     for (int s = 0; s < 2; s++) {
         Slot& sl = s_slot[s];
         sl = Slot();
@@ -306,11 +440,30 @@ void card_init(const std::string& root, const std::string& legacy_dir) {
 void card_vblank() {
     for (int s = 0; s < 2; s++)
         if (s_slot[s].dirty && ++s_slot[s].dirty > SYNC_DELAY) sync(s);
+    if (s_io->news.load(std::memory_order_acquire)) io_publish();
 }
 
-void card_flush() {
+void card_flush() { // every save on disk when it returns
     for (int s = 0; s < 2; s++)
         if (s_slot[s].dirty) sync(s);
+    io_finish();
+}
+
+void card_quit() { // card_flush, but a card the game may still be writing is left as it is on disk (as before 118)
+    for (int s = 0; s < 2; s++) {
+        Slot& sl = s_slot[s];
+        if (!sl.dirty) continue;
+        const int quiet = sl.dirty - 1; // vblanks since the game's last write
+        if (quiet >= QUIT_QUIET) {
+            sync(s);
+            continue;
+        }
+        if (!sl.dir.empty())
+            plog("card %d: the game wrote to it %d vblanks before quitting (a save may be unfinished): not written, "
+                 "the files on disk stay as they were\n", s + 1, quiet);
+        sl.dirty = 0;
+    }
+    io_finish(QUIT_WAIT_MS);
 }
 
 bool card_present(int slot) { return slot >= 0 && slot < 2 && !s_slot[slot].img.empty(); }

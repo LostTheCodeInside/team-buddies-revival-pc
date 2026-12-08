@@ -262,7 +262,8 @@ u32 sio_read(u32 off);
 void sio_write(u32 off, u32 v);
 void card_init(const std::string& root, const std::string& legacy_dir); // savedata root; folder of old cardN.mcd
 void card_vblank(); // writes saves back once the game has stopped writing
-void card_flush();  // at exit
+void card_flush();  // at exit and at a soft reset: every save written (waits for the I/O thread)
+void card_quit();   // closing the window: card_flush without a card the game wrote in the last few frames
 bool card_read_frame(int slot, int frame, u8* out128);
 bool card_write_frame(int slot, int frame, const u8* in128);
 bool card_present(int slot);

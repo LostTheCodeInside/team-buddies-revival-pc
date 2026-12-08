@@ -598,6 +598,7 @@ void platform_quit_if_requested() {
     netplay_shutdown();
     settings_save(g_ini_path);
     gamepad_shutdown(); // stops rumble
+    card_quit(); // a save the game finished in its last half second is on disk too (not one it is still writing)
     plog("quit\n");
     plat_exit(0);
 }
