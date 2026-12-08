@@ -4,6 +4,7 @@
 
 ### Added
 - European disc (SCES-02986) support, experimental. Thanks Mattia!
+- The other European disc (SCES-01923, English/French/German), experimental.
 
 ## 0.10.0 - 2026-12-07
 

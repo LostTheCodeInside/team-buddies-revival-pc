@@ -76,6 +76,19 @@ European archive too (`cdrom.cpp` knows each disc's layout: the level block star
 pictures at 640 x 512, not the 640 x 480 ones the extra maps' letters are cut from. A European build cannot play
 online with a USA one (other code, other RAM), and the matchmaking server keeps them apart by build.
 
+**The other European disc (SCES-01923, En/Fr/De), experimental:** the same code as SCES-02986 at the same addresses,
+but one table in `SYS.BIN` is 480 bytes shorter, so its data, the engine and the overlays sit 0x1E0 lower. It has
+its own tables, `region_sces01923.inc` in `recomp/` and `runtime/`, made by the same script from that disc
+(`tools/region_pal.py` picks the build by the boot executable; `rec_region.h` names the runtime's table), the same
+`extra_seeds_pal.txt`, its saves in `savedata/SCES-01923/`, and its level block starts at entry 473:
+
+```
+SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-sces01923 OUT=$PWD/build-linux-sces01923 \
+    DISC="path/to/Team Buddies (Europe) (En,Fr,De).cue" ./build.sh
+```
+
+It plays online only with the same disc.
+
 **Shaders:** `runtime/shaders/*.hlsl` are the one source of both renderers. After editing them run
 `python tools/build_shaders.py`: it writes the HLSL includes that Direct3D 11 compiles at start and the
 SPIR-V for Vulkan (`runtime/sdl/shaders_spirv.inc`), with DXC (SPIR-V support; `DXC` = its path). The outputs

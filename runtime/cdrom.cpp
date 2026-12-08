@@ -226,11 +226,13 @@ static bool dat_index(const char* tag, u32& dat, std::vector<u8>& index, u32* si
 
 // The archive's layout by build of the game. The level BINDs are one block (Quarry's at + EXTRA_AS, The Running
 // Lamb's, whose rocks and pines the extra maps import, 38 after it): from entry 213 on the USA disc, 513 on the
-// European one, the same bytes. The loading pictures the extra maps' own pictures take their letters from are the
-// USA disc's 640 x 480 ones; the European disc draws its own at 640 x 512 (0: none, Quarry's picture stays).
+// European SCES-02986 and 473 on SCES-01923, the same bytes. The loading pictures the extra maps' own pictures take
+// their letters from are the USA disc's 640 x 480 ones; the European discs draw their own at 640 x 512 (0: none,
+// Quarry's picture stays).
 struct DatLayout { u32 levels, pic_quarry, pic_flog, pic_doggie; };
 static const DatLayout& dat_layout() {
-    static const DatLayout usa = {213, 367, 375, 380}, pal = {513, 0, 0, 0};
+    static const DatLayout usa = {213, 367, 375, 380}, pal = {513, 0, 0, 0}, sces01923 = {473, 0, 0, 0};
+    if (!strcmp(game_code(), "SCES-01923")) return sces01923;
     return strcmp(game_region(), "Europe") == 0 ? pal : usa;
 }
 static const u32 USA_LEVELS = 213, LEVEL_BLOCK = 48;   // level_gen's designs name the USA disc's entries

@@ -1,5 +1,5 @@
 """region_pal.py - the recompiler's and the runtime's addresses carried over from the USA build of the game
-(SLUS-00869) to the European one (SCES-02986).
+(SLUS-00869) to a European one (SCES-02986, SCES-01923).
 
     python tools/region_pal.py <USA .cue> <USA generated/> <European .cue> <European generated/>
 
@@ -7,11 +7,12 @@ Both generated folders come from the recompiler (functions.txt: the functions it
 one with --no-patches). The two builds share their source: the same functions in the same order per overlay, most
 of them instruction for instruction. The tool pairs them, walks the pairs and maps every address of one build to
 the other: code by the paired function and the same offset, data by the lui + immediate pairs the code forms.
-Then it writes recomp/region_pal.inc from recomp/region_usa.inc (every address, label and immediate carried
-over) and runtime/region_pal.inc (the runtime's address literals, see runtime/region.h), and lists what it could
-not confirm. The discs are read as data; nothing from them is written out but addresses.
-Where the maps fall short (a function whose size changed), the OVERRIDES below hold what was checked by hand
-with `recomp --dis` on both discs.
+Then it writes the European build's tables (BUILDS: the European disc's boot executable names them; recomp/ and
+runtime/region_pal.inc for SCES-02986) from recomp/region_usa.inc (every address, label and immediate carried
+over) and from the runtime's address literals (see runtime/region.h), and lists what it could not confirm. The
+discs are read as data; nothing from them is written out but addresses.
+Where the maps fall short (a function whose size changed), each build's overrides in BUILDS hold what was checked
+by hand with `recomp --dis` on both discs.
 """
 import os
 import re
@@ -57,11 +58,15 @@ class Disc:
         return self.extent(lba, size)
 
 
+def boot_exe(disc):
+    """the boot executable SYSTEM.CNF names ("SCES_029.86")"""
+    cnf = disc.read("SYSTEM.CNF").decode("ascii", "replace")
+    return cnf.split("cdrom:\\")[1].split(";")[0]
+
+
 def images(disc):
     """{IMG: (base, bytes)} for the exe and the overlays, as the recompiler lays them out."""
-    cnf = disc.read("SYSTEM.CNF").decode("ascii", "replace")
-    boot = cnf.split("cdrom:\\")[1].split(";")[0]
-    exe = disc.read(boot)
+    exe = disc.read(boot_exe(disc))
     base = struct.unpack_from("<I", exe, 0x18)[0]
     imgs = {"EXE": (base, exe[0x800:])}
     ovl = disc.read("OVERLAY.DAT")
@@ -184,21 +189,55 @@ def match(U, P, FU, FP):
 
 
 # checked by hand (recomp --dis on both discs) where the maps fall short
-CODE_OVERRIDES = {
-    ("EXE", 0x8001A1DC): 0x8001A234,   # the exe's code after the first few functions is the USA's shifted by 0x58
-    ("ENG", 0x800A3480): 0x800A59B8,   # a view builder: the function is 7 instructions shorter in the European build
-    ("ENG", 0x800A5A90): 0x800A7F84,   # the return address after the call at 800A5A88 (k_call_hooks: 800A7F7C)
-    ("ENG", 0x800A2CBC): 0x800A5250,   # addiu s0, v0, players: its function is 17 instructions shorter in the European build
+# The European builds, by the boot executable: the game's code, the tables' name and what was checked by hand.
+# SCES-01923 (En,Fr,De) is SCES-02986 (En,Es,It) with 480 bytes less in SYS.BIN's data (80044604 on, a table of
+# the text's characters): the same code at the same places in the exe and SYS.BIN, and ENG, the overlays and the
+# heap after them 0x1E0 lower; its overrides are SCES-02986's at that place.
+BUILDS = {
+    "SCES_029.86": {
+        "code": "SCES-02986", "name": "region_pal",
+        "code_overrides": {
+            # the exe's code after the first few functions is the USA's shifted by 0x58
+            ("EXE", 0x8001A1DC): 0x8001A234,
+            # a view builder: the function is 7 instructions shorter in the European build
+            ("ENG", 0x800A3480): 0x800A59B8,
+            # the return address after the call at 800A5A88 (k_call_hooks: 800A7F7C)
+            ("ENG", 0x800A5A90): 0x800A7F84,
+            # addiu s0, v0, players: its function is 17 instructions shorter in the European build
+            ("ENG", 0x800A2CBC): 0x800A5250,
+        },
+        "data_overrides": {
+            0x801FFFFC: 0x801FFFFC,            # the top of RAM (the stack)
+            # the HUD's digit sprites (online_view.cpp), in a file the battle loads: found in a European battle's RAM
+            # (TB_RAM_DUMP) by the USA bytes; the heap after GAME.BIN sits 0x2494 higher, as GAME.BIN ends there
+            0x801630D0: 0x80165564, 0x80163238: 0x801656CC,
+            0x80046B2E: 0x80049062,            # the screen's height, the u16 after its width (80046B2C -> 80049060)
+            0x800198D8: 0x800198D8, 0x800198DC: 0x800198DC, 0x800198E0: 0x800198E0,   # diagnostics only
+            0x800198E4: 0x800198E4, 0x800198E8: 0x800198E8,
+        },
+        # players + 170: the players table (USA 800BA764 -> 800BCC58) + 0xAA
+        "move_imm_overrides": {(0, -22514): -13054},
+    },
+    "SCES_019.23": {
+        "code": "SCES-01923", "name": "region_sces01923",
+        "code_overrides": {
+            ("EXE", 0x8001A1DC): 0x8001A234,   # as on SCES-02986: the exe's code is at the same places
+            ("ENG", 0x800A3480): 0x800A57D8,   # SCES-02986's 800A59B8 - 0x1E0
+            ("ENG", 0x800A5A90): 0x800A7DA4,   # SCES-02986's 800A7F84 - 0x1E0
+            ("ENG", 0x800A2CBC): 0x800A5070,   # SCES-02986's 800A5250 - 0x1E0
+        },
+        "data_overrides": {
+            0x801FFFFC: 0x801FFFFC,            # the top of RAM (the stack)
+            # the HUD's digit sprites: SCES-02986's - 0x1E0, found in this build's battle RAM (TB_RAM_DUMP) too
+            0x801630D0: 0x80165384, 0x80163238: 0x801654EC,
+            0x80046B2E: 0x80048E82,            # the screen's height: SCES-02986's 80049062 - 0x1E0 (SYS.BIN's data)
+            0x800198D8: 0x800198D8, 0x800198DC: 0x800198DC, 0x800198E0: 0x800198E0,   # diagnostics only
+            0x800198E4: 0x800198E4, 0x800198E8: 0x800198E8,
+        },
+        "move_imm_overrides": {(0, -22514): -13534},   # players + 170: the players table (800BCA78 here) + 0xAA
+    },
 }
-DATA_OVERRIDES = {
-    0x801FFFFC: 0x801FFFFC,            # the top of RAM (the stack)
-    # the HUD's digit sprites (online_view.cpp), in a file the battle loads: found in a European battle's RAM
-    # (TB_RAM_DUMP) by the USA bytes; the heap after GAME.BIN sits 0x2494 higher, as GAME.BIN ends there
-    0x801630D0: 0x80165564, 0x80163238: 0x801656CC,
-    0x80046B2E: 0x80049062,            # the screen's height, the u16 after its width (80046B2C -> 80049060)
-    0x800198D8: 0x800198D8, 0x800198DC: 0x800198DC, 0x800198E0: 0x800198E0, 0x800198E4: 0x800198E4, 0x800198E8: 0x800198E8,  # diagnostics only
-}
-MOVE_IMM_OVERRIDES = {(0, -22514): -13054}   # players + 170: the players table (USA 800BA764 -> 800BCC58) + 0xAA
+CODE_OVERRIDES, DATA_OVERRIDES, MOVE_IMM_OVERRIDES = {}, {}, {}   # the build at hand's (main)
 IMG_RANGES = {"EXE": (0x80014DEC, 0x80038F28), "SYS": (0x80038F28, 0x8004F420), "ENG": (0x8004F420, 0x800C1D4C),
               "MNU": (0x800C1D4C, 0x800CF3C4), "ROT": (0x800C1D4C, 0x800CDA8C), "MPLR": (0x800C1D4C, 0x800C2C00),
               "GAME": (0x800C1D4C, 0x80118350), "TUTO": (0x80118350, 0x8011BFD4)}
@@ -324,7 +363,7 @@ def tables():
     global notes
     notes = []
     src = open(f"{root}/recomp/region_usa.inc").read().split("\n")
-    out = ["// region_pal.inc - the recompiler's patch tables for the European build of the game (SCES-02986): the USA tables",
+    out = [f"// {NAME}.inc - the recompiler's patch tables for the European build of the game ({CODE}): the USA tables",
            "// (region_usa.inc) with every address and immediate carried over to that build by tools/region_pal.py, from the",
            "// matcher's maps of the two builds. Lines marked CHECK were not confirmed instruction by instruction.", ""]
     entry = re.compile(r'^(\s*)\{"(EXE|SYS|ENG|MNU|ROT|MPLR|GAME|TUTO)", 0x(80[0-9A-F]{6})u(.*)$')
@@ -410,7 +449,7 @@ def tables():
             out.append(s)
             continue
         out.append(s)
-    open(f"{root}/recomp/region_pal.inc", "w").write("\n".join(out))
+    open(f"{root}/recomp/{NAME}.inc", "w").write("\n".join(out))
 
     # the runtime's literals
     rows = []
@@ -428,13 +467,14 @@ def tables():
     for a, pa, ok, where in rows:
         if a not in seen:
             seen[a] = (pa, ok, where)
-    with open(f"{root}/runtime/region_pal.inc", "w") as f:
-        f.write("// region_pal.inc - the runtime's addresses on the European build (SCES-02986), from the USA build's:\n"
+    with open(f"{root}/runtime/{NAME}.inc", "w") as f:
+        f.write(f"// {NAME}.inc - the runtime's addresses on the European build ({CODE}), from the USA build's:\n"
                 "// {USA, Europe}, made by tools/region_pal.py from the matcher's maps of the two builds. See region.h.\n")
         for a in sorted(seen):
             pa, ok, where = seen[a]
             f.write(f"    {{0x{a:08X}u, 0x{pa:08X}u}},{'' if ok else '   // CHECK: ' + where}\n")
-    print(f"region_pal.inc written; runtime literals: {len(seen)} unique, {sum(1 for v in seen.values() if not v[1])} to check")
+    print(f"{NAME}.inc written; runtime literals: {len(seen)} unique, "
+          f"{sum(1 for v in seen.values() if not v[1])} to check")
     print(f"notes: {len(notes)}")
     for n in notes:
         print("  " + n)
@@ -445,9 +485,18 @@ def main():
         print(__doc__)
         sys.exit(2)
     usa_cue, usa_gen, pal_cue, pal_gen = sys.argv[1:5]
-    global root, U, P, FU, FP, code, data, mism
+    global root, U, P, FU, FP, code, data, mism, NAME, CODE
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    U, P = images(Disc(bin_of(usa_cue))), images(Disc(bin_of(pal_cue)))
+    pal_disc = Disc(bin_of(pal_cue))
+    boot = boot_exe(pal_disc)
+    if boot not in BUILDS:
+        sys.exit(f"{pal_cue}: boots {boot}, not a European build this tool knows ({', '.join(BUILDS)})")
+    b = BUILDS[boot]
+    NAME, CODE = b["name"], b["code"]
+    CODE_OVERRIDES.update(b["code_overrides"])
+    DATA_OVERRIDES.update(b["data_overrides"])
+    MOVE_IMM_OVERRIDES.update(b["move_imm_overrides"])
+    U, P = images(Disc(bin_of(usa_cue))), images(pal_disc)
     FU, FP = funcs(f"{usa_gen}/functions.txt"), funcs(f"{pal_gen}/functions.txt")
     code, data_counts, mismatch, ok_pairs = match(U, P, FU, FP)
     mism = {(img, a): (d, n) for img, a, b, d, n in mismatch}

@@ -83,7 +83,8 @@ struct DiscInfo { int state = 0; std::wstring title, detail, code; } static s_di
 // the discs the port knows: the boot executable's name in SYSTEM.CNF, the game's code (its save folder), the region.
 // The game itself accepts only the disc it was recompiled from; the launcher names what it sees.
 struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; };
-static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA"}, {"SCES_029.86", L"SCES-02986", L"Europe"}};
+static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA"}, {"SCES_029.86", L"SCES-02986", L"Europe"},
+                                     {"SCES_019.23", L"SCES-01923", L"Europe"}};
 static const wchar_t* const kDefaultCode = L"SLUS-00869";
 static std::wstring s_saves_root;   // savedata/ (or TB_CARD_DIR): s_saves is this + the disc's code
 struct SaveInfo { int count = 0; long long newest = 0; bool legacy = false; } static s_save;
@@ -1584,7 +1585,7 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
         ui::snapshot(dir + L"launcher_play_nodisc.png", draw, 2);
         s_disc.state = 2;
         s_disc.title = L"Not Team Buddies";
-        s_disc.detail = L"Other Game.cue \u00B7 the port needs SLUS-00869 or SCES-02986";
+        s_disc.detail = L"Other Game.cue \u00B7 the port needs SLUS-00869 or SCES-02986 or SCES-01923";
         ui::snapshot(dir + L"launcher_play_othergame.png", draw, 2);
         s_disc = disc;
         s_game = true;
