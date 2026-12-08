@@ -13,6 +13,9 @@
   of RAM, its heap above the 2 MB the console had. Make one with `tools/tbmap_pack.py`; see `docs/CUSTOM_LEVELS.md`.
 - Maps page in the launcher: the custom levels in the `maps` folder (name, author, the map each stands in for, battle
   types, size), Add from file (a newer version of the same level replaces the old one), Remove, Open folder.
+- Online on custom levels: the host picks a custom level in the waiting room and the players that don't have it get it
+  from the host before the start (kept in their `maps` folder); during the session BATTLE SELECT offers that level
+  alone, on every machine alike. Players with different `maps` folders now meet in the same rooms (PROTO 22).
 - Texture pictures (hardware renderer): PNGs drawn in place of the game's textures at any resolution, from the
   `textures` folder next to the game or from a custom level's `.tbmap`; `TB_TEXTURE_DUMP` writes the textures drawn
   as PNGs named for them. See `docs/CUSTOM_LEVELS.md`.
@@ -20,8 +23,8 @@
   of a black screen.
 
 ### Changed
-- Online: the disc's levels and the custom levels are part of the disc check, so players with different levels (an
-  edited disc image, other `.tbmap` files) are not put in the same game (PROTO 22).
+- Online: the disc's levels are part of the disc check, so players with an edited disc image are not put in the same
+  game as players with the original (PROTO 22).
 - The game opens straight at the main menu: no logos or intro movies.
 - A new install opens in 16:9: widescreen on, a 1600 × 900 window (smaller if the screen is), and the internal
   resolution that fills it, so the HUD sits sharp in the screen's corners. Settings you already have stay as they are.

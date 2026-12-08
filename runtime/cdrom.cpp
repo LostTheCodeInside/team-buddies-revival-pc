@@ -115,6 +115,8 @@ struct Pack {
     u32 entry;            // the base map's level entry in BUDDIES.DAT
 };
 static std::vector<Pack> s_packs;
+static std::vector<u32> s_view;               // the packages BATTLE SELECT offers, by index: all of them, or online the
+                                              // session's one (cd_session_pack): every machine sees the same list
 static u32 s_dat, s_dat_size;                 // BUDDIES.DAT's first sector and size: no entry reaches past its end
 static std::atomic<u32> s_pack_pick;          // 1 + the package that is picked, 0 none
 static u32 s_pack_lba;                        // the first sector past the disc that packages are served at
@@ -131,7 +133,7 @@ u64 extra_level_hash() { return s_extra_hash; }
 static bool is_extra(u32 file) { return g_extra && file >= EXTRA_FILE && file < EXTRA_FILE + s_extras; }
 static const Pack* pack_of(u32 file) {
     const u32 first = EXTRA_FILE + s_extras;
-    return g_extra && file >= first && file - first < s_packs.size() ? &s_packs[file - first] : nullptr;
+    return g_extra && file >= first && file - first < s_view.size() ? &s_packs[s_view[file - first]] : nullptr;
 }
 
 u32 extra_file(u32 file) {
@@ -150,8 +152,10 @@ u32 extra_type(u32 file, u32 type) {
 // map; 46, Four Fords, with 5 or 6 players), the game's 45 for the others (their lists, and the time the menu takes
 // over them, as before); after them the packages that offer that type
 u32 extra_last(u32 type) {
-    for (u32 i = (u32)s_packs.size(); g_extra && i-- > 0;)
-        if (!s_packs[i].map.modes || (type < 5 && (s_packs[i].map.modes & PACK_FILE_TYPES[type]))) return EXTRA_FILE + s_extras + i;
+    for (u32 i = (u32)s_view.size(); g_extra && i-- > 0;) {
+        const u32 modes = s_packs[s_view[i]].map.modes;
+        if (!modes || (type < 5 && (modes & PACK_FILE_TYPES[type]))) return EXTRA_FILE + s_extras + i;
+    }
     return g_extra && type == EXTRA_TYPE ? EXTRA_FILE + s_extras - 1 : EXTRA_FILE - 1;
 }
 // the same for the type on BATTLE SELECT's type row
@@ -425,9 +429,13 @@ static void cd_extra_level() {
 
 // The custom levels in maps/ (TB_MAPS: another folder): each one read, checked and given its sectors past the disc.
 // Their hashes join the extra maps' (extra_level_hash): online, every machine has to have the same packages.
-static void cd_packs() {
+static std::string maps_dir() {
     const char* env = getenv("TB_MAPS");
-    const std::string dir = env && *env ? std::string(env) : g_base_dir + "maps";
+    return env && *env ? std::string(env) : g_base_dir + "maps";
+}
+
+static void cd_packs() {
+    const std::string dir = maps_dir();
     std::vector<std::string> files = tbmap::list(dir);
     if (files.empty()) return;
     if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
@@ -440,7 +448,6 @@ static void cd_packs() {
     memcpy(s_pack_head, raw, 24);
     s_pack_lba = std::max<u32>(s_disc_sectors + 150, s_dat + (s_dat_size + 2047) / 2048 + 150);
     u32 lba = s_pack_lba;
-    u64 all = s_extra_hash ? s_extra_hash : 1469598103934665603ull;
     for (const std::string& path : files) {
         std::vector<u8> bytes;
         if (FILE* f = fopen(path.c_str(), "rb")) {
@@ -464,15 +471,89 @@ static void cd_packs() {
         p.sectors = (u32)((p.map.level.size() + 2047) / 2048);
         p.lba = lba;
         lba += p.sectors;
-        all = tbmap::fnv((const u8*)&p.map.hash, sizeof p.map.hash, all);
         plog("cd: custom level %s: \"%s\" %s by %s, %zu bytes, %zu texture pictures, in place of map %d, BATTLE SELECT file %u\n",
              path.c_str(), p.map.name.c_str(), p.map.version.c_str(), p.map.author.c_str(), p.map.level.size(),
              p.map.textures.size(), p.map.base, EXTRA_FILE + s_extras + (u32)s_packs.size());
         s_packs.push_back(std::move(p));
     }
     if (s_packs.empty()) return;
-    s_extra_hash = all;
+    for (u32 i = 0; i < s_packs.size(); i++) s_view.push_back(i);
     g_extra = true;
+}
+
+// ---- online (netplay.cpp): the host's custom level travels to the players, and a session sees that one alone
+u64 cd_pack_hash(u32 file) { const Pack* p = pack_of(file); return p ? p->map.hash : 0; }
+u32 cd_session_pack_file() { return EXTRA_FILE + s_extras; }
+// the package at a BATTLE SELECT file: its base map, its modes (tbmap::Mode bits, 0 all) and name; false none
+bool cd_pack_info(u32 file, u32& base, u32& modes, std::string& name) {
+    const Pack* p = pack_of(file);
+    if (!p) return false;
+    base = (u32)p->map.base;
+    modes = p->map.modes;
+    name = p->map.name;
+    return true;
+}
+static const Pack* pack_by_hash(u64 hash) {
+    for (const Pack& p : s_packs) if (p.map.hash == hash) return &p;
+    return nullptr;
+}
+bool cd_has_pack(u64 hash) { return pack_by_hash(hash) != nullptr; }
+// the package's file as it is on disk (to send it), false if it is gone or changed since the start
+bool cd_pack_file(u64 hash, std::vector<u8>& out) {
+    out.clear();
+    const Pack* p = pack_by_hash(hash);
+    if (!p) return false;
+    if (FILE* f = fopen(p->map.file.c_str(), "rb")) {
+        u8 buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out.size() <= tbmap::MAX_PACKAGE_BYTES) out.insert(out.end(), buf, buf + n);
+        fclose(f);
+    }
+    return !out.empty() && tbmap::fnv(out.data(), out.size()) == hash;
+}
+// at the machine reset that starts (hash: the session's level, 0 none; got: its file when it came from the host) or
+// ends (end) an online session: BATTLE SELECT offers that level alone, or every package again. A level from the
+// host is kept in maps/ as <id>.tbmap.
+void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
+    s_pack_pick = 0;   // the machine starts again: its RAM (the game's index) is new, nothing to put back
+    texpack::set_level({});
+    if (!got.empty() && !pack_by_hash(hash)) {
+        Pack p;
+        std::string err;
+        const std::string dir = maps_dir();
+        if (tbmap::parse(got, dir + PATH_SEP + "(from the host)", p.map, err)) {
+            make_dirs(dir);
+            p.map.file = dir + PATH_SEP + p.map.id + ".tbmap";
+            if (FILE* f = fopen(p.map.file.c_str(), "wb")) { fwrite(got.data(), 1, got.size(), f); fclose(f); }
+            u32 lba = s_pack_lba;
+            for (const Pack& q : s_packs) lba = std::max(lba, q.lba + q.sectors);
+            if (!lba) {   // the first package of this machine: the sectors past the disc and their header
+                u8 raw[2352];
+                if (!s_dat && !dat_index("custom levels", s_dat, s_dat_index, &s_dat_size)) return;
+                if (read_disc_sector(s_dat, raw)) memcpy(s_pack_head, raw, 24);
+                lba = s_pack_lba = std::max<u32>(s_disc_sectors + 150, s_dat + (s_dat_size + 2047) / 2048 + 150);
+            }
+            p.entry = dat_layout().levels + (u32)p.map.base;
+            p.sectors = (u32)((p.map.level.size() + 2047) / 2048);
+            p.lba = lba;
+            plog("cd: custom level from the host: \"%s\" %s, kept as %s\n", p.map.name.c_str(), p.map.version.c_str(), p.map.file.c_str());
+            s_packs.push_back(std::move(p));
+            g_extra = true;
+        } else {
+            plog("cd: the host's custom level is not usable here: %s\n", err.c_str());
+        }
+    }
+    s_view.clear();
+    if (end) {
+        for (u32 i = 0; i < s_packs.size(); i++) s_view.push_back(i);
+    } else if (const Pack* p = pack_by_hash(hash)) {
+        s_view.push_back((u32)(p - s_packs.data()));
+        plog("cd: online: BATTLE SELECT offers \"%s\" alone, file %u\n", p->map.name.c_str(), cd_session_pack_file());
+    }
+    // the offered packages' sectors one after the other from the first past the disc: the game's index (RAM) points
+    // there, so a session's level sits at the same sectors on every machine, whatever else each one has
+    u32 lba = s_pack_lba;
+    for (u32 i : s_view) { s_packs[i].lba = lba; lba += s_packs[i].sectors; }
 }
 
 // BUDDIES.DAT's index and the level entries (a block of 48, dat_layout), hashed at start: a disc image whose levels

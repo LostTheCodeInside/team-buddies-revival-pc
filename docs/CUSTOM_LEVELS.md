@@ -75,8 +75,15 @@ never the game's memory: online play does not depend on them, but a package's pi
 
 ## Online
 
-The disc check of a session takes in the custom levels and the disc's own levels: everybody needs the same `.tbmap`
-files (sending them to the other players is a later step).
+The disc check of a session takes in the disc's own levels (an edited disc image does not meet the original), not
+the `maps` folder: players with different custom levels meet in the same rooms.
+
+The host picks a custom level in the launcher's waiting room (its Death Match, Capture ... lists show the custom
+levels after the game's maps). Before the start, every player that lacks it (same file, by its hash) gets it from the
+host (`P_PACKNEED` / `P_PACK`, chunks of 1 KB, through the server's relay when needed; the waiting room shows "Getting
+the host's map: N%") and keeps it in its `maps` folder. Start waits until everyone has it. During the session
+BATTLE SELECT offers that level alone, at file 48 and at the same sectors on every machine, so every game computes
+the same (`cd_session_pack`); after the session each machine has all its own levels again.
 
 ## Limits for now
 

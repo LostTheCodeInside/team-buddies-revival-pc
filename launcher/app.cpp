@@ -1598,6 +1598,7 @@ static BattlePick s_pick;
 static unsigned long long s_pick_at;
 
 static std::wstring map_name(int m) {
+    for (const auto& c : room_battles().custom) if (c.first == m) return plat::from_utf8(c.second);   // a custom level
     for (const auto& n : kMapNames) if (n.map == m) return n.name;
     return L"Map " + std::to_wstring(m + 1);
 }
@@ -1640,7 +1641,7 @@ static void page_battle(Rc r, const RoomView& v) {
     }
     const int players = std::max(2, v.count);
     const float gap = 12, w = (r.w - 3 * gap) / 4;
-    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8;
     const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
     label(0, L"Type");
     label(1, L"Map");
@@ -1682,6 +1683,7 @@ static void page_room() {
     case 1: status = v.quick ? L"Looking for a room..." : L"Asking the server for a room..."; break;
     case 2: status = L"Connecting to the host..."; break;
     case 3: status = L"Getting the host's memory cards: " + std::to_wstring(v.percent) + L"%"; break;
+    case 8: status = L"Getting the host's map: " + std::to_wstring(v.percent) + L"%"; break;
     case 4: status = v.host ? (v.can_start ? L"Everyone's ready. Start when you like."
                                            : L"Waiting for players. Send them the code, or they'll find the room in the list.")
                             : L"Waiting for the host to start."; break;
