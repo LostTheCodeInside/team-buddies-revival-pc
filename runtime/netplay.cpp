@@ -309,7 +309,7 @@ template <class F> void publish(F f) { std::lock_guard<std::mutex> lk(s_lobby_mt
 void name_put(char (&to)[NAME_BYTES], const char* from, size_t most) {
     const std::string n = settings_nickname(std::string(from, strnlen(from, most)));
     memset(to, 0, sizeof to);
-    memcpy(to, n.data(), std::min(n.size(), sizeof to - 1));
+    memcpy(to, n.data(), (std::min)(n.size(), sizeof to - 1)); // (std::min): windows.h defines a min macro
 }
 void name_put(char (&to)[NAME_BYTES], const std::string& from) { name_put(to, from.c_str(), from.size()); }
 // the player list's nicknames: players 0..count-1 (the rest cleared; names = nullptr: all cleared)
