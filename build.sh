@@ -7,9 +7,14 @@
 #   ./build.sh launcher   build only the launcher
 # The disc image is looked up next to this folder ("../Team Buddies.cue") unless DISC is set. SDL3 comes from
 # SDL3_DIR (an install prefix; its libSDL3.so.0 is copied next to the game) or else from pkg-config.
+# GEN (the recompiled code's folder), RECOMP_FLAGS (e.g. --no-patches) and SEEDS (the hand-written seeds file) can
+# be set: one GEN and OUT per disc build (the European disc: docs/BUILDING.md).
 set -eu
 ROOT=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-$ROOT/build-linux}
+GEN=${GEN:-$ROOT/generated}
+RECOMP_FLAGS=${RECOMP_FLAGS:-}
+SEEDS=${SEEDS:-$ROOT/extra_seeds.txt}
 DISC=${DISC:-"$ROOT/../Team Buddies.cue"}
 CXX=${CXX:-g++}
 JOBS=${JOBS:-$(nproc)}
@@ -29,16 +34,16 @@ fi
 # through other types, as it does when MSVC builds it
 CFLAGS="-std=c++17 -O2 -g0 -fwrapv -fno-strict-aliasing -DNDEBUG -Wall -Wno-unknown-pragmas -Wno-unused-function \
 -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label -Wno-sign-compare -Wno-format-truncation -Wno-vexing-parse"
-mkdir -p "$OUT/obj" "$OUT/gen" "$ROOT/generated"
+mkdir -p "$OUT/obj" "$OUT/gen" "$GEN"
 
 # compile <folder> <extra flags> <files...>: one object each, in parallel; stops at the first error
 compile() {
     DEST=$1 EXTRA=$2 SDL_INC=${SDL3_DIR:+$SDL3_DIR/include}
     shift 2
-    export CXX CFLAGS ROOT DEST EXTRA SDL_INC
+    export CXX CFLAGS ROOT GEN DEST EXTRA SDL_INC
     printf '%s\n' "$@" | xargs -d '\n' -P "$JOBS" -I{} sh -c \
         'f="$1"; o="$DEST/$(basename "${f%.cpp}").o"
-         $CXX $CFLAGS $EXTRA ${SDL_INC:+"-I$SDL_INC"} -I"$ROOT/runtime" -I"$ROOT/generated" -c "$f" -o "$o" || exit 255' _ {}
+         $CXX $CFLAGS $EXTRA ${SDL_INC:+"-I$SDL_INC"} -I"$ROOT/runtime" -I"$GEN" -c "$f" -o "$o" || exit 255' _ {}
 }
 
 MODE=${1:-all}
@@ -46,17 +51,17 @@ if [ "$MODE" = all ] || [ "$MODE" = misses ]; then
     echo "=== building recompiler"
     $CXX $CFLAGS -w "$ROOT/recomp/recomp.cpp" -o "$OUT/recomp"
     echo "=== recompiling game code from \"$DISC\""
-    rm -f "$ROOT/generated/"*.cpp
+    rm -f "$GEN/"*.cpp
     set --
-    [ -f "$ROOT/extra_seeds.txt" ] && set -- "$@" "$ROOT/extra_seeds.txt"
+    [ -f "$SEEDS" ] && set -- "$@" "$SEEDS"
     if [ -f "$OUT/misses.txt" ]; then
         if [ "$MODE" = misses ]; then set -- "$@" "$OUT/misses.txt"
         else echo "note: $OUT/misses.txt left out, \"./build.sh misses\" adds it"; fi
     fi
-    "$OUT/recomp" "$DISC" "$ROOT/generated" "$@"
+    "$OUT/recomp" $RECOMP_FLAGS "$DISC" "$GEN" "$@"
     echo "=== compiling recompiled code (this takes a while)"
     rm -f "$OUT/gen/"*.o
-    compile "$OUT/gen" "-w" "$ROOT/generated/"*.cpp
+    compile "$OUT/gen" "-w" "$GEN/"*.cpp
 fi
 
 if [ "$MODE" != launcher ]; then

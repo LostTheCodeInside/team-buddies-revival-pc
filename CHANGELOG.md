@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- European disc (SCES-02986) support, experimental. Thanks Mattia!
+
 ## 0.10.0 - 2026-12-07
 
 ### Added

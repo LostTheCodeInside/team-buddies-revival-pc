@@ -11,6 +11,9 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-$ROOT/build-macos}
+GEN=${GEN:-$ROOT/generated}             # where the recompiled game code goes (one folder per disc build)
+RECOMP_FLAGS=${RECOMP_FLAGS:-}          # e.g. --no-patches: the game's code without the port's patches (another region)
+SEEDS=${SEEDS:-$ROOT/extra_seeds.txt}      # hand-written seeds for this disc (extra_seeds_pal.txt for the European one)
 DISC=${DISC:-"$ROOT/../Team Buddies.cue"}
 CXX=${CXX:-clang++}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
@@ -30,39 +33,39 @@ CFLAGS="-std=c++17 -O2 -g0 -fwrapv -fno-strict-aliasing -ffp-contract=off -DNDEB
 -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label -Wno-sign-compare -Wno-vexing-parse -Wno-deprecated-declarations"
 # the oldest macOS (also in both links below; without it clang targets the Mac it builds on)
 CFLAGS="$MINOS $CFLAGS"
-mkdir -p "$OUT/obj" "$OUT/gen" "$ROOT/generated"
+mkdir -p "$OUT/obj" "$OUT/gen" "$GEN"
 
 # compile <folder> <extra flags> <files...>: one object each, in parallel; stops at the first error
 compile() {
     DEST=$1 EXTRA=$2
     shift 2
-    export CXX CFLAGS ROOT DEST EXTRA SDL3_DIR
+    export CXX CFLAGS ROOT GEN DEST EXTRA SDL3_DIR
     printf '%s\0' "$@" | xargs -0 -n 1 -P "$JOBS" sh -c \
         'f="$1"; o="$DEST/$(basename "${f%.cpp}").o"
-         $CXX $CFLAGS $EXTRA -I"$SDL3_DIR/include" -I"$ROOT/runtime" -I"$ROOT/generated" -c "$f" -o "$o" || exit 255' _
+         $CXX $CFLAGS $EXTRA -I"$SDL3_DIR/include" -I"$ROOT/runtime" -I"$GEN" -c "$f" -o "$o" || exit 255' _
 }
 
 if [ "$MODE" != runtime ] && [ "$MODE" != launcher ]; then
     echo "=== building recompiler"
     $CXX $CFLAGS -w "$ROOT/recomp/recomp.cpp" -o "$OUT/recomp"
     echo "=== recompiling game code from \"$DISC\""
-    rm -f "$ROOT/generated/"*.cpp
+    rm -f "$GEN/"*.cpp
     set --
-    [ -f "$ROOT/extra_seeds.txt" ] && set -- "$@" "$ROOT/extra_seeds.txt"
+    [ -f "$SEEDS" ] && set -- "$@" "$SEEDS"
     if [ -f "$OUT/misses.txt" ]; then
         if [ "$MODE" = misses ]; then set -- "$@" "$OUT/misses.txt"
         else echo "note: $OUT/misses.txt left out, \"./build_mac.sh misses\" adds it"; fi
     fi
-    "$OUT/recomp" "$DISC" "$ROOT/generated" "$@"
+    "$OUT/recomp" $RECOMP_FLAGS "$DISC" "$GEN" "$@"
     echo "=== compiling recompiled code (this takes a while)"
     rm -f "$OUT/gen/"*.o "$OUT/gen/target.txt"
-    compile "$OUT/gen" "-w" "$ROOT/generated/"*.cpp
+    compile "$OUT/gen" "-w" "$GEN/"*.cpp
     echo "$MACOSX_DEPLOYMENT_TARGET" > "$OUT/gen/target.txt"
 elif [ "$MODE" = runtime ] && [ "$(cat "$OUT/gen/target.txt" 2>/dev/null)" != "$MACOSX_DEPLOYMENT_TARGET" ]; then
     # the recompiled code's objects carry the deployment target too: built for another one (or before it was
-    # noted), they are compiled again from generated/ (the recompiler is not run)
-    set -- "$ROOT/generated/"*.cpp
-    [ -f "$1" ] || { echo "no recompiled code in $ROOT/generated - run ./build_mac.sh first"; exit 1; }
+    # noted), they are compiled again from $GEN/ (the recompiler is not run)
+    set -- "$GEN/"*.cpp
+    [ -f "$1" ] || { echo "no recompiled code in $GEN - run ./build_mac.sh first"; exit 1; }
     echo "=== compiling recompiled code again for macOS $MACOSX_DEPLOYMENT_TARGET (this takes a while)"
     rm -f "$OUT/gen/"*.o "$OUT/gen/target.txt"
     compile "$OUT/gen" "-w" "$@"

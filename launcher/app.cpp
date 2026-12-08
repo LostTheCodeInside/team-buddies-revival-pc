@@ -79,7 +79,13 @@ static int s_update = UPD_IDLE;
 static std::wstring s_update_tag;  // the newer release's version (UPD_AVAILABLE and after)
 static bool s_play_after_choose;   // Play was pressed with no disc: start once one is chosen
 
-struct DiscInfo { int state = 0; std::wstring title, detail; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
+struct DiscInfo { int state = 0; std::wstring title, detail, code; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
+// the discs the port knows: the boot executable's name in SYSTEM.CNF, the game's code (its save folder), the region.
+// The game itself accepts only the disc it was recompiled from; the launcher names what it sees.
+struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; };
+static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA"}, {"SCES_029.86", L"SCES-02986", L"Europe"}};
+static const wchar_t* const kDefaultCode = L"SLUS-00869";
+static std::wstring s_saves_root;   // savedata/ (or TB_CARD_DIR): s_saves is this + the disc's code
 struct SaveInfo { int count = 0; long long newest = 0; bool legacy = false; } static s_save;
 static std::vector<std::wstring> s_pads;
 
@@ -139,23 +145,27 @@ static void check_disc() {
             return;
         }
     }
-    bool found = false;
+    const KnownDisc* found = nullptr;
     if (FILE* f = plat::open_file(bin, "rb")) {
         static char buf[1 << 16];
-        const char key[] = "SLUS_008.69";
         size_t total = 0, n;
         std::string tail;
         while (!found && total < (8u << 20) && (n = fread(buf, 1, sizeof buf, f)) > 0) {
             std::string chunk = tail + std::string(buf, n);
-            found = chunk.find(key) != std::string::npos;
+            for (const KnownDisc& d : k_discs)
+                if (chunk.find(d.key) != std::string::npos) { found = &d; break; }
             tail = chunk.substr(chunk.size() > 16 ? chunk.size() - 16 : 0);
             total += n;
         }
         fclose(f);
     }
+    std::wstring needs;
+    for (const KnownDisc& d : k_discs) needs += (needs.empty() ? L"" : L" or ") + std::wstring(d.code);
     s_disc.state = found ? 1 : 2;
-    s_disc.title = found ? L"Team Buddies (USA)" : L"Not Team Buddies (USA)";
-    s_disc.detail = found ? file_name(path) + L" · SLUS-00869" : file_name(path) + L" · the port needs SLUS-00869";
+    s_disc.title = found ? L"Team Buddies (" + std::wstring(found->region) + L")" : L"Not Team Buddies";
+    s_disc.detail = found ? file_name(path) + L" · " + found->code : file_name(path) + L" · the port needs " + needs;
+    s_disc.code = found ? found->code : L"";
+    s_saves = s_saves_root + (found ? found->code : kDefaultCode) + plat::kSep;
 }
 
 // the same search the game does: a .cue next to the launcher or up to two folders above
@@ -285,7 +295,7 @@ void app_disc_chosen(const std::wstring& path) {
     g_settings.disc = a;
     save();
     check_disc();
-    if (s_disc.state == 2) snack(L"That disc isn't Team Buddies (USA). This port only runs SLUS-00869.");
+    if (s_disc.state == 2) snack(L"That disc isn't a Team Buddies disc this port knows. " + s_disc.detail);
     plat::redraw();
     if (s_play_after_choose && (s_disc.state == 1 || s_disc.state == 2)) { s_play_after_choose = false; play(); }
 }
@@ -595,7 +605,7 @@ static void footer() {
     u32 dot = s_disc.state == 1 ? col::success : s_disc.state == 0 ? col::primary : col::error;
     circle(36, f.y + f.h / 2, 5, dot);
     std::wstring t = s_disc.state == 0 ? L"No disc yet" : s_disc.title;
-    std::wstring d = s_disc.state == 0 ? L"Pick your Team Buddies (USA) .cue and you're good to go" : s_disc.detail;
+    std::wstring d = s_disc.state == 0 ? L"Pick your Team Buddies .cue and you're good to go" : s_disc.detail;
     float bw = 148, cw = text_width(L"Choose disc", F_LABEL) + 18 + 8 + 48;
     text(t, {52, f.y + 18, W - bw - cw - 120, 22}, F_TITLE, col::on_surface);
     text(d, {52, f.y + 40, W - bw - cw - 120, 20}, F_BODY_SMALL, col::on_surface_variant);
@@ -727,10 +737,10 @@ static void page_play() {
         sub = L"Team Buddies is up and running. Have fun!";
     } else if (s_disc.state == 0) {
         head = L"First, find your disc.";
-        sub = L"Pick your Team Buddies (USA) .cue with Choose disc, down in the corner.";
+        sub = L"Pick your Team Buddies .cue with Choose disc, down in the corner.";
     } else if (s_disc.state == 2) {
         head = L"Is that the right disc?"; // not recognised; Play stays on, the check may miss
-        sub = L"It doesn't look like Team Buddies (USA). Pick another disc, or hit Play to try it anyway.";
+        sub = L"It doesn't look like Team Buddies. Pick another disc, or hit Play to try it anyway.";
     } else if (s_disc.state != 1) {
         head = L"Can't find your disc.";
         sub = L"The disc image isn't where it used to be. Choose it again down below.";
@@ -800,7 +810,7 @@ static void page_play() {
     icon(ic::save, {sc.x + 14, sc.y + 10, 32, 32}, col::on_secondary_container);
     const std::wstring mv = s_save.count == 0 ? L"No saves yet"
                           : std::to_wstring(s_save.count) + (s_save.count == 1 ? L" save" : L" saves");
-    const std::wstring md = s_save.count == 0 ? std::wstring(L"They'll land in savedata") + plat::kSep + L"SLUS-00869"
+    const std::wstring md = s_save.count == 0 ? std::wstring(L"They'll land in savedata") + plat::kSep + (s_disc.code.empty() ? kDefaultCode : s_disc.code.c_str())
                                               : L"Last saved " + ago(s_save.newest);
     const float mw = text_width(mv, F_TITLE);
     text(mv, {sc.x + 60, sc.y, mw + 4, sc.h}, F_TITLE, col::on_surface);
@@ -1573,8 +1583,8 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
         s_disc = DiscInfo();
         ui::snapshot(dir + L"launcher_play_nodisc.png", draw, 2);
         s_disc.state = 2;
-        s_disc.title = L"Not Team Buddies (USA)";
-        s_disc.detail = L"Other Game.cue \u00B7 the port needs SLUS-00869";
+        s_disc.title = L"Not Team Buddies";
+        s_disc.detail = L"Other Game.cue \u00B7 the port needs SLUS-00869 or SCES-02986";
         ui::snapshot(dir + L"launcher_play_othergame.png", draw, 2);
         s_disc = disc;
         s_game = true;
@@ -1728,7 +1738,8 @@ static std::wstring folder(std::wstring d) {
 void app_init(const AppStart& st) {
     s_dir = st.dir;
     s_ini = st.ini;
-    s_saves = (st.card_dir.empty() ? s_dir + L"savedata" + plat::kSep : folder(st.card_dir)) + L"SLUS-00869" + plat::kSep;
+    s_saves_root = st.card_dir.empty() ? s_dir + L"savedata" + plat::kSep : folder(st.card_dir);
+    s_saves = s_saves_root + kDefaultCode + plat::kSep;   // check_disc() moves it to the disc's own code
     s_legacy = st.card_dir.empty() ? s_dir + L"memcards" + plat::kSep : folder(st.card_dir);
     s_cleanup_tries = st.updated ? 8 : 0;
     settings_load(s_ini);

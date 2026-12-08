@@ -13,7 +13,9 @@ build.bat runtime    :: rebuild only the runtime (and the launcher)
 build.bat launcher   :: rebuild only the launcher
 ```
 
-Set `DISC=path\to\game.cue` to use another location for the disc image. The result is in `build\`
+Set `DISC=path\to\game.cue` to use another location for the disc image, `GEN` for the recompiled code's folder
+(default `generated\`), `RECOMP_FLAGS` (e.g. `--no-patches`) and `SEEDS` for the hand-written seeds file (default
+`extra_seeds.txt`). The result is in `build\`
 (`TeamBuddiesLauncher.exe`, `TeamBuddies.exe`, `SDL3.dll`). `build.bat sdl` makes `build\TeamBuddiesSDL.exe`,
 a test build of the Linux code paths (SDL3 platform layer, Vulkan renderer) on Windows; it is not shipped.
 
@@ -28,7 +30,7 @@ and libcrypto only when it updates.
 ./build.sh launcher   # rebuild only the launcher
 ```
 
-`DISC`, `OUT` (default `build-linux/`), `CXX` and `JOBS` can be set. The game links its C++ runtime in and
+`DISC`, `OUT` (default `build-linux/`), `GEN`, `RECOMP_FLAGS`, `SEEDS`, `CXX` and `JOBS` can be set. The game links its C++ runtime in and
 finds `libSDL3.so.0` next to itself, so the build folder runs as it is.
 
 **macOS (Apple Silicon):** Xcode command line tools and `brew install sdl3 molten-vk` (or `SDL3_DIR` = SDL3's
@@ -42,9 +44,37 @@ for updates it uses the system's libcurl, CommonCrypto and Security.framework.
 ./build_mac.sh launcher   # rebuild only the launcher
 ```
 
-`DISC`, `OUT` (default `build-macos/`), `CXX` and `JOBS` can be set. `libSDL3.0.dylib` and `libMoltenVK.dylib`
+`DISC`, `OUT` (default `build-macos/`), `GEN` (the recompiled code, default `generated/`), `RECOMP_FLAGS`,
+`SEEDS` (default `extra_seeds.txt`), `CXX` and `JOBS` can be set. `libSDL3.0.dylib` and `libMoltenVK.dylib`
 are copied next to the game and everything is signed ad hoc (not notarized). It builds with `-ffp-contract=off`
 so arm64 rounds floats like x86 and online play stays in step with Windows and Linux.
+
+**The European disc (SCES-02986), experimental:** the port's patches and hooks (five and six players, the online
+menus, the extra maps) and the runtime's RAM addresses are the USA build's, so a second set exists for the
+European build: `recomp/region_pal.inc` (the recompiler picks `region_usa.inc` or `region_pal.inc` by the boot
+executable) and `runtime/region_pal.inc` (`runtime/region.h`: `ra(address)` gives the European place of a USA
+address when the recompiled code is the European build's, `rec_region.h`). The runtime takes the disc its
+recompiled code names (`game_exe()`, `game_code()` in `rec.h`: the saves go to `savedata/SCES-02986/`) and runs
+at the PAL rate (the display mode the game sets picks 314 lines of 2168 cycles, 49.75 Hz, or NTSC's 263 of 2152).
+
+```
+SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-pal OUT=$PWD/build-macos-pal \
+    DISC="path/to/Team Buddies (Europe) (En,Es,It).cue" ./build_mac.sh
+```
+
+The same with `./build.sh` (`OUT=$PWD/build-linux-pal`) on Linux, and on Windows `set SEEDS=extra_seeds_pal.txt`,
+`set GEN=generated-pal` and `set DISC=...` before `build.bat` (its output always goes to `build\`, so a USA build
+and a European one take turns there).
+
+`extra_seeds_pal.txt` holds the code the recompiler misses on that disc, like `extra_seeds.txt` for the USA one.
+`RECOMP_FLAGS=--no-patches` recompiles a disc plain, without any patch table (also a build of the game that has
+none). Both `region_pal.inc` files are made by `python tools/region_pal.py <USA .cue> generated/ <European .cue>
+generated-pal/`: the two builds share their source, so it pairs their functions and carries every address over;
+the few it cannot pair are checked by hand (`recomp --dis`) in its OVERRIDES. The extra maps are built from the
+European archive too (`cdrom.cpp` knows each disc's layout: the level block starts at entry 213 on the USA disc and
+513 on the European one, the same bytes), but keep Quarry's loading picture: the European disc draws its own
+pictures at 640 x 512, not the 640 x 480 ones the extra maps' letters are cut from. A European build cannot play
+online with a USA one (other code, other RAM), and the matchmaking server keeps them apart by build.
 
 **Shaders:** `runtime/shaders/*.hlsl` are the one source of both renderers. After editing them run
 `python tools/build_shaders.py`: it writes the HLSL includes that Direct3D 11 compiles at start and the

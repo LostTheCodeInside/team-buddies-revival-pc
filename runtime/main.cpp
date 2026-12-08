@@ -40,7 +40,9 @@ static std::string ask_cue() {
     ofn.lpstrFilter = "PlayStation disc image (*.cue)\0*.cue\0All files\0*.*\0";
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrTitle = "Select your Team Buddies (USA, SLUS-00869) disc image";
+    static char title[96];
+    snprintf(title, sizeof title, "Select your Team Buddies (%s, %s) disc image", game_region(), game_code());
+    ofn.lpstrTitle = title;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (GetOpenFileNameA(&ofn)) return buf;
     return "";
@@ -160,13 +162,14 @@ int main(int argc, char** argv) {
     cards_open_own();
 
     if (!cd_open(g_settings.disc)) fatal("Cannot open the disc image:\n%s", g_settings.disc.c_str());
+    // the disc must carry the executable this build was recompiled from (SYSTEM.CNF: BOOT=cdrom:\SLUS_008.69;1)
     std::vector<u8> cnf = cd_read_file("SYSTEM.CNF");
     std::string cs(cnf.begin(), cnf.end());
-    if (cs.find("SLUS_008.69") == std::string::npos)
-        fatal("This disc is not Team Buddies (USA, SLUS-00869).\nPlease select the correct disc image.");
+    if (cs.find(game_exe()) == std::string::npos)
+        fatal("This disc is not Team Buddies (%s, %s).\nPlease select the correct disc image.", game_region(), game_code());
     settings_save(ini); // the disc path is remembered only once it is known to be the game
-    std::vector<u8> exe = cd_read_file("SLUS_008.69");
-    if (exe.size() < 0x800) fatal("Cannot read SLUS_008.69 from the disc");
+    std::vector<u8> exe = cd_read_file(game_exe());
+    if (exe.size() < 0x800) fatal("Cannot read %s from the disc", game_exe());
     // the recompiled code must match the executable on the disc
     {
         const RecImage& im = g_rec_images[0];

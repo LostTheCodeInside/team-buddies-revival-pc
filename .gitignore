@@ -3,8 +3,10 @@
 # build output: TeamBuddies.exe holds the translated game code (it ships only in release zips)
 /build/
 /build-linux/
+/build-linux-*/
 # recompiler output: the game's program translated to C++
 /generated/
+/generated-*/
 # files extracted from the disc
 /disc/
 # disc images
@@ -51,3 +53,4 @@ aicache/
 Thumbs.db
 desktop.ini
 /build-macos/
+/build-macos-*/

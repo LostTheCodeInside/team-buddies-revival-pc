@@ -24,6 +24,7 @@
 // offline, and HOME then opens this screen with the reason.
 // Not on HOME, nothing is touched. Emulated time does not move while the port calls the game's functions.
 #include "psx.h"
+#include "region.h"
 #include "platform_common.h"
 #include "settings.h"
 #include "../server/tbmatch_proto.h"
@@ -37,25 +38,25 @@
 namespace {
 
 // ---------------------------------------------------------------- the game
-const u32 HOME_FN = 0x800C38B4, HOME_SIG0 = 0x27BDFFB0, HOME_SIG1 = 0xAFBF004C; // MNU is loaded
-const u32 MNU_STATE = 0x800CF3C0;  // the menu's screen, 0 = HOME
-const u32 HOME_SEL = 0x800CD334;   // u16 selected box
-const u32 HOME_POS = 0x800C1E18;   // u16 x, y per box (only HOME reads it)
-const u32 PAD_EDGE = 0x8004A904;   // buttons that went down this frame (high half)
-const u32 SPRITES = 0x800CDBC0;    // 20 bytes per sprite: u16 clut, tpage, -, u, v, w, h
-const u32 FONT8 = 0x800CF3A8, FONT16 = 0x800CF3AC, FONT12 = 0x800CF3B0; // -> {glyph table, u16 tpage, u16 clut}
-const u32 STRINGS = 0x80046B14;    // -> the game's text, by byte offset
-const u32 DRAW_BUF = 0x80042F50;   // -> frame buffer record: +0 next free primitive, +4 count, +56 draw env packet
-const u32 PRIM_BASE = 0x80042F54, PRIM_SIZE = 0x80046B50; // the two primitive buffers: first one, size of each
-const u32 OT = 0x8004B420, OT_LEN = 2048; // ordering table: head (oldest), tail (newest) per depth; depth 0 last
-const u32 FN_SPRITE = 0x800CAB78;  // (sprite, depth, x, y; rgb, 0, 0, centred)
-const u32 FN_TEXT = 0x800CB4B8;    // (font, x, y, text; flags 2 centred, 8 cursor, 16 selected; rgb)
-const u32 FN_FRAME = 0x800C3C98;   // (u16 pos[2]*): the gold frame of the selected box
-const u32 FN_SOUND = 0x800CB1E0;   // (n)
-const u32 MNU_TICKS = 0x800CF3B8;  // u32 the menus count up every frame (the gold frame's pulse)
-const u32 RA_DRAWOTAG = 0x8001C204;
+const u32 HOME_FN = ra(0x800C38B4u), HOME_SIG0 = 0x27BDFFB0, HOME_SIG1 = 0xAFBF004C; // MNU is loaded
+const u32 MNU_STATE = ra(0x800CF3C0u);  // the menu's screen, 0 = HOME
+const u32 HOME_SEL = ra(0x800CD334u);   // u16 selected box
+const u32 HOME_POS = ra(0x800C1E18u);   // u16 x, y per box (only HOME reads it)
+const u32 PAD_EDGE = ra(0x8004A904u);   // buttons that went down this frame (high half)
+const u32 SPRITES = ra(0x800CDBC0u);    // 20 bytes per sprite: u16 clut, tpage, -, u, v, w, h
+const u32 FONT8 = ra(0x800CF3A8u), FONT16 = ra(0x800CF3ACu), FONT12 = ra(0x800CF3B0u); // -> {glyph table, u16 tpage, u16 clut}
+const u32 STRINGS = ra(0x80046B14u);    // -> the game's text, by byte offset
+const u32 DRAW_BUF = ra(0x80042F50u);   // -> frame buffer record: +0 next free primitive, +4 count, +56 draw env packet
+const u32 PRIM_BASE = ra(0x80042F54u), PRIM_SIZE = ra(0x80046B50u); // the two primitive buffers: first one, size of each
+const u32 OT = ra(0x8004B420u), OT_LEN = 2048; // ordering table: head (oldest), tail (newest) per depth; depth 0 last
+const u32 FN_SPRITE = ra(0x800CAB78u);  // (sprite, depth, x, y; rgb, 0, 0, centred)
+const u32 FN_TEXT = ra(0x800CB4B8u);    // (font, x, y, text; flags 2 centred, 8 cursor, 16 selected; rgb)
+const u32 FN_FRAME = ra(0x800C3C98u);   // (u16 pos[2]*): the gold frame of the selected box
+const u32 FN_SOUND = ra(0x800CB1E0u);   // (n)
+const u32 MNU_TICKS = ra(0x800CF3B8u);  // u32 the menus count up every frame (the gold frame's pulse)
+const u32 RA_DRAWOTAG = ra(0x8001C204u);
 // the flip's callers on the stack at DrawOTag: f_SYS_8003BDBC, f_SYS_8003BEFC, then the menu's main loop
-const u32 RA_FLIP1 = 0x8003BE60, RA_FLIP2 = 0x8003BF94, RA_LOOP_A = 0x800C3884, RA_LOOP_B = 0x800C3894;
+const u32 RA_FLIP1 = ra(0x8003BE60u), RA_FLIP2 = ra(0x8003BF94u), RA_LOOP_A = ra(0x800C3884u), RA_LOOP_B = ra(0x800C3894u);
 
 const u32 B_UP = 0x00100000, B_RIGHT = 0x00200000, B_DOWN = 0x00400000, B_LEFT = 0x00800000;
 const u32 B_TRIANGLE = 0x10000000, B_CROSS = 0x40000000;
@@ -885,26 +886,26 @@ void act(Action a) { // after the frame's work, the CPU state given back
 // player picks a colour and gets ready (X), full strength for all, and player 1 starts. All of it by giving the
 // game's screens other buttons than the players pressed, right before the menus' frame (rt_call to f_MNU_800C35B4),
 // which reads the pads first: what is pressed is the session's shared input, so every machine does the same.
-const u32 MNU_RUN = 0x800CF3BC;       // 1 = the menus run (0 start, 2 leaving)
-const u32 SETTINGS = 0x8004B394;      // s8 +120.. pad of player 1..4 (8 and up: none); the battle at +76, +100..+108
-const u32 TS_FN = 0x800C76A0;         // TEAM SELECT (1 = open)
-const u32 TS_SLOTS = 0x800CF320;      // 24 bytes a team: +0 x, +2 y, +4 row (1 colour), +12 colour, +14 0 off 1 CPU 2 player,
+const u32 MNU_RUN = ra(0x800CF3BCu);       // 1 = the menus run (0 start, 2 leaving)
+const u32 SETTINGS = ra(0x8004B394u);      // s8 +120.. pad of player 1..4 (8 and up: none); the battle at +76, +100..+108
+const u32 TS_FN = ra(0x800C76A0u);         // TEAM SELECT (1 = open)
+const u32 TS_SLOTS = ra(0x800CF320u);      // 24 bytes a team: +0 x, +2 y, +4 row (1 colour), +12 colour, +14 0 off 1 CPU 2 player,
                                       // +18 strength
 const int TS_TEAMS = 4;               // the teams the screen has; players 5 and 6 (g_six) are the port's own, beside it
 const int TS_GREY = 3;                // the colour of a slot that is off (six_colour never gives it)
 const int FLOW_MAX = 6;
-const u32 TS_CURSOR = 0x800CF380, TS_EDIT = 0x800CF384;
-const u32 BS_TYPE = 0x800CD1D8, BS_MAP = 0x800CF392, BS_LIMIT = 0x800CF394, BS_TOYS = 0x800CF398, BS_OPT = 0x800CF39A;
-const u32 BS_COUNTDOWN = 0x800CD558;  // s16, -1 until the battle is started
-const u32 BS_GHOSTS = 0x800CF396;     // s16, the GHOSTS row (Death Match)
-const u32 GHOSTS = 0x8004AA6C;        // the battle's GHOSTS: the game's START sets it from the row, BATTLE SELECT opens with it
+const u32 TS_CURSOR = ra(0x800CF380u), TS_EDIT = ra(0x800CF384u);
+const u32 BS_TYPE = ra(0x800CD1D8u), BS_MAP = ra(0x800CF392u), BS_LIMIT = ra(0x800CF394u), BS_TOYS = ra(0x800CF398u), BS_OPT = ra(0x800CF39Au);
+const u32 BS_COUNTDOWN = ra(0x800CD558u);  // s16, -1 until the battle is started
+const u32 BS_GHOSTS = ra(0x800CF396u);     // s16, the GHOSTS row (Death Match)
+const u32 GHOSTS = ra(0x8004AA6Cu);        // the battle's GHOSTS: the game's START sets it from the row, BATTLE SELECT opens with it
 const u32 STR_START = 780, STR_CONTINUE = 868; // with STR_SELECT: the screens' button lines, byte offsets into the game's text
 const u32 TEXT_AT = HOME_FN + 0x40;   // other words for them for the frame, in code the port does not run from memory
-const u32 PAD_RAW = 0x8004A7AC;       // what the pad library read: 34 bytes a port (a multitap: 8 a pad, from +2),
+const u32 PAD_RAW = ra(0x8004A7ACu);       // what the pad library read: 34 bytes a port (a multitap: 8 a pad, from +2),
                                       // +1 kind (high half: 4 digital, 7 analog, 8 multitap), +2 buttons (0 = held), +6 left stick
-const u32 OPEN_FN = 0x800CC3A0;       // makes the lists of the battles, toys and options the players' story has opened
+const u32 OPEN_FN = ra(0x800CC3A0u);       // makes the lists of the battles, toys and options the players' story has opened
 const u32 OPEN_SIG0 = 0x27BDFFC0, OPEN_SIG1 = 0x26E4D378, OPEN_SIG2 = 0x2443B394; // its words at +0, +0x18, +0xA0
-const u32 PROFILES = 0x8004AA70, PROFILE_SIZE = 780; // the 3 players' progress, each starting with 8 bytes of flags
+const u32 PROFILES = ra(0x8004AA70u), PROFILE_SIZE = 780; // the 3 players' progress, each starting with 8 bytes of flags
 const int MAX_STRENGTH = 5;
 const int OVERRIDE_FRAMES = 4;        // the game's pad reads keep the flow's buttons this long without a menu frame
 const int QUIET_FRAMES = 20;          // after a session ended in these screens the game sees no button for this long
@@ -916,7 +917,7 @@ const int FLOW_TAG_DX = 129, FLOW_TAG_DY = -13; // HOST / READY / LEFT, from a t
 // 5 or 6 players: the screen's four panels make way (online_ts_hide) for six of the port's, three to a row (a row of
 // two between them), each the screen's panel at three quarters: name, picture, the arrows while the colour can still
 // change, HOST / READY / LEFT under it. No stars online (online_no_stars): everybody plays at full strength.
-const u32 TS_NAMES = 0x8004AA32;      // the names of the screen's teams, 13 bytes each
+const u32 TS_NAMES = ra(0x8004AA32u);      // the names of the screen's teams, 13 bytes each
 const int SPR_PICTURE = 47;           // + the colour: a team's picture on the screen, 112 x 72
 const int SPR_LEFT = 254, SPR_RIGHT = 255;
 const int SIX_X = 204, SIX_DX = 173;  // middle of the first column, columns apart (the screen's left column ends at 113)
@@ -1479,7 +1480,7 @@ bool online_flow_idle() { return f.phase == P_NONE; }
 // no stars; with 5 or 6 players the screen's panels and arrows (the calls from its team loop and its panel loop, by
 // their return address) are not drawn, flow_draw has all six.
 bool online_no_stars() { return netplay_active(); }
-bool online_ts_hide(u32 ra) { return g_six && ((ra >= 0x800C7FA4u && ra <= 0x800C8660u) || (ra >= 0x800C877Cu && ra <= 0x800C89D0u)); }
+bool online_ts_hide(u32 at) { return g_six && ((at >= ra(0x800C7FA4u) && at <= ra(0x800C8660u)) || (at >= ra(0x800C877Cu) && at <= ra(0x800C89D0u))); }
 bool online_flow_at_battle() { return f.phase >= P_BATTLE; }
 bool online_flow_party() { return f.phase == P_BATTLE || f.phase == P_TEAMS; }
 bool online_team_cpu(int team) { return team >= 0 && team < TS_TEAMS && (f.cpu >> team & 1); }
