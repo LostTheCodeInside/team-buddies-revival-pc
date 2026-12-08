@@ -177,7 +177,8 @@ struct HwRenderer : Renderer {
         if (!g || !glyph_ok) return false;
         if ((size_t)id >= glyph_cell.size()) glyph_cell.resize(id + 1, ~0u);
         if (glyph_cell[id] == ~0u) {
-            const int w = (g->w + 2 * HD_TEXT_PAD) * HD_TEXT_K, h = (g->h + 2 * HD_TEXT_PAD) * HD_TEXT_K;
+            const int gw = g->vw ? g->vw : g->w, gh = g->vw ? g->vh : g->h; // font = volter: the glyph's own sprite
+            const int w = (gw + 2 * HD_TEXT_PAD) * HD_TEXT_K, h = (gh + 2 * HD_TEXT_PAD) * HD_TEXT_K;
             int x, y;
             if (!glyph_alloc(w, h, x, y)) { // full: start over (primitives already batched read the old cells)
                 flush();

@@ -34,6 +34,7 @@ static bool s_disp_off = true;
 static u64 s_flips; // frames the game has shown (display start moved)
 u64 gpu_flips() { return s_flips; }
 static void w2_vblank(); // widescreen 2D (below)
+static void text_flush(); // font = volter (below)
 static void w2_flip();
 static void w2_flush(bool world = false);
 static u32 s_dma_dir;
@@ -439,6 +440,7 @@ static void w2_submit(const W2Prim& p) {
 
 // every vblank: draw what is left, follow the settings, count vblanks without a new frame
 static void w2_vblank() {
+    text_flush();
     w2_flush();
     const bool on = g_settings.widescreen_2d && (w2_hack() || g_settings.hud_scale < 100 || hud_modern_on());
     if (on != g_wide2d) {
@@ -471,7 +473,82 @@ static void pgxp_apply(Vertex* v, int n) {
     }
 }
 
+// ---------------------------------------------------------------- font = volter: lines set again
+// Letters drawn in Volter (hd_text.cpp: HdGlyph::vw) are held while they come one after another on one line (in either
+// direction), then set
+// with Volter's own advances: whole font pixels, the game's word gaps as one Volter space. A line around the middle
+// of the drawing area stays centred there, any other keeps its left edge; all of it on the line's most common baseline.
+struct TextLetter { W2Prim p; const HdGlyph* g; };
+static std::vector<TextLetter> s_line;
+
+static void text_flush() {
+    if (s_line.empty()) return;
+    // the game writes some lines right to left: in reading order (they are one batch, nothing between them)
+    std::stable_sort(s_line.begin(), s_line.end(), [](const TextLetter& a, const TextLetter& b) { return a.p.v[0].x < b.p.v[0].x; });
+    const HdGlyph& g0 = *s_line[0].g;
+    const float fpx = g0.vp * g0.vsq * 0.5f; // a font pixel's width, VRAM pixels
+    // words: letters closer than a few pixels to the one before
+    std::vector<int> word_of(s_line.size());
+    int words = 0, pen = 0; // pen: font pixels
+    for (size_t i = 0; i < s_line.size(); i++) {
+        if (i > 0) {
+            const W2Prim& a = s_line[i - 1].p;
+            const W2Prim& b = s_line[i].p;
+            if (b.v[0].x - (a.v[0].x + a.w) > 3 * g0.vsq) words++;
+        }
+        word_of[i] = words;
+    }
+    int total = 0;
+    for (size_t i = 0; i < s_line.size(); i++) total += s_line[i].g->vadv;
+    total += words * VOLTER_SPACE - 1; // the last letter's spacing column is not ink
+    const int x0 = s_line.front().p.v[0].x, x1 = s_line.back().p.v[0].x + s_line.back().p.w;
+    const GpuDrawState& ds = s_line[0].p.ds;
+    const int cx = (ds.clip_x1 + ds.clip_x2 + 1) / 2, aw = ds.clip_x2 - ds.clip_x1 + 1;
+    const bool centred = std::abs((x0 + x1) / 2 - cx) * 25 <= aw && (x1 - x0) * 2 < aw; // a label, a title: not a paragraph
+    const float start = centred ? (x0 + x1) * 0.5f - total * fpx / 2 : (float)x0;
+    // the baseline: the most common bottom of the game's letters
+    std::vector<int> bottoms;
+    for (const TextLetter& t : s_line) bottoms.push_back(t.p.v[0].y + t.p.h);
+    std::sort(bottoms.begin(), bottoms.end());
+    int base = bottoms[0], best = 0;
+    for (size_t i = 0, j; i < bottoms.size(); i = j) {
+        for (j = i; j < bottoms.size() && bottoms[j] == bottoms[i]; j++) {}
+        if ((int)(j - i) > best) { best = (int)(j - i); base = bottoms[i]; }
+    }
+    for (size_t i = 0; i < s_line.size(); i++) {
+        if (i > 0 && word_of[i] != word_of[i - 1]) pen += VOLTER_SPACE;
+        W2Prim p = s_line[i].p;
+        const HdGlyph& g = *s_line[i].g;
+        // the sprite's left outline column at the game's edge: a masked scrolling text (briefings) never draws left of it
+        p.v[0].x = (s32)std::lround(start + pen * fpx);
+        p.v[0].y = base - ((VOLTER_TOP + 3) * g.vp + 1) / 2;
+        p.w = g.vw;
+        p.h = g.vh;
+        pen += g.vadv;
+w2_submit(p);
+    }
+    s_line.clear();
+}
+
+// a sprite of a letter Volter draws: held for its line (true), or anything else: the line before goes out first
+static bool text_take(const W2Prim& p) {
+    const HdGlyph* g = p.kind == W2_RECT && p.ds.glyph >= 0 ? hd_text_glyph(p.ds.glyph) : nullptr;
+    if (!g || !g->vw) { text_flush(); return false; }
+    if (!s_line.empty()) {
+        const W2Prim& a = s_line.back().p;
+        const HdGlyph& ga = *s_line.back().g;
+        const bool same = ga.font == g->font && ga.vsq == g->vsq &&
+                          std::abs((2 * a.v[0].y + a.h) - (2 * p.v[0].y + p.h)) <= std::max(a.h, p.h) && // overlapping rows
+                          std::max(p.v[0].x - (a.v[0].x + a.w), a.v[0].x - (p.v[0].x + p.w)) < 3 * a.h && a.ds.clip_x1 == p.ds.clip_x1 &&
+                          a.ds.clip_y1 == p.ds.clip_y1 && a.flags == p.flags && a.col == p.col;
+        if (!same) text_flush();
+    }
+    s_line.push_back({p, g});
+    return true;
+}
+
 static void draw_polygon() {
+    text_flush();
     u32 cmd = s_cmd[0] >> 24;
     bool gouraud = cmd & 0x10, quad = cmd & 0x08, tex = cmd & 0x04, semi = cmd & 0x02, raw = cmd & 0x01;
     int n = quad ? 4 : 3;
@@ -539,10 +616,12 @@ static void draw_rect() {
     }
     if (!tex && gpu_tracing()) plog("  rect color %06X\n", col);
     icons_trace("rect", x, y, w, h, u, vv, u + w, vv + h, flags, ds);
-    w2_submit(W2Prim{W2_RECT, 1, ((s_e1 >> 12) & 1) != 0, ((s_e1 >> 13) & 1) != 0, flags, {Vertex{x, y, 0, 0, 0, u, vv}}, w, h, col, ds});
+    const W2Prim p{W2_RECT, 1, ((s_e1 >> 12) & 1) != 0, ((s_e1 >> 13) & 1) != 0, flags, {Vertex{x, y, 0, 0, 0, u, vv}}, w, h, col, ds};
+    if (!text_take(p)) w2_submit(p);
 }
 
 static void draw_line_seg(u32 c0, u32 xy0, u32 c1, u32 xy1, bool semi, bool gouraud) {
+    text_flush();
     if (g_gpu_skip_draw) return;
     Vertex a, b;
     a.x = sx11(xy0) + s_offx; a.y = sx11(xy0 >> 16) + s_offy;
@@ -584,7 +663,7 @@ static int cmd_length(u32 w) {
 static void exec_command() {
     u32 w = s_cmd[0];
     u32 c = w >> 24;
-    if (c > 0x01 && (c < 0x20 || c >= 0x80) && (c < 0xE1 || c > 0xE6)) w2_flush(); // fills, copies, transfers: the HUD first
+    if (c > 0x01 && (c < 0x20 || c >= 0x80) && (c < 0xE1 || c > 0xE6)) { text_flush(); w2_flush(); } // fills, copies, transfers: the HUD first
     if (c >= 0x20 && c < 0x40) { draw_polygon(); return; }
     if (c >= 0x60 && c < 0x80) { draw_rect(); return; }
     if (c >= 0x40 && c < 0x60) {

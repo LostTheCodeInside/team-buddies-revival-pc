@@ -355,6 +355,12 @@ struct HdGlyph {
     u8 lo, hi;              // palette entries of the dark rim (coverage 0) and of the letter (coverage 1)
     u8 style;               // 0 anti-aliased letter (an even rim is drawn), 1 / 2 drawn outline 1 / 2 texels wide (kept)
     u8 code = 0;            // the character (glyph_hashes.inc), 0: not known
+    u8 font = 0;            // the game's font, 0-6: A B C D E H I
+    // font = volter: the letter is drawn as its Volter-Bold glyph (hd_text_volter) in a sprite of its own, vw x vh
+    // texels (0: the game's letter), whose font pixels are vp half texels tall and vp * vsq wide (vsq 2 in 640-wide modes,
+    // where a texel is half as wide as tall); its baseline row ends 10 font pixels below the sprite's top
+    u8 vw = 0, vh = 0, vp = 0, vsq = 0;
+    u8 vadv = 0;            // Volter's advance, font pixels (spacing included)
     u8 fill, f0, f1;        // fill = 1: a gradient letter (font E) whose inside is drawn from palette entries f0..f1
     std::vector<u8> idx;    // w*h palette indices
     u16 pal[16];
@@ -366,6 +372,8 @@ const HdGlyph* hd_text_glyph(int id);
 void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh);
 // font = volter: the letter's atlas cell (cw x ch pixels, as ps_glyph writes it) in Volter-Bold; false = no such letter
 bool hd_text_volter(const HdGlyph& g, u32* rgba, int cw, int ch);
+// font = volter: the width of a space in a line of font f's letters, font pixels
+const int VOLTER_SPACE = 4;
 bool gamepad_init();
 void gamepad_shutdown();
 int gamepad_poll(int first_player); // returns the InputDevice family used this frame, or -1

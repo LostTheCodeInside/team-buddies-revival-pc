@@ -107,7 +107,11 @@ bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w
         x0 = std::min(x0, p[i].x0); y0 = std::min(y0, p[i].y0);
         x1 = std::max(x1, p[i].x1); y1 = std::max(y1, p[i].y1);
         if (!(p[i].flags & PF_TEXTURED)) { others++; continue; }
-        const char ch = p[i].rect ? digit_of(p[i].ds, p[i].u0, p[i].v0, p[i].tw, p[i].th) : 0;
+        char ch = 0;
+        if (p[i].rect && p[i].ds.glyph >= 0) // a letter hd_text.cpp knows (font = volter sets it again: its own size)
+            if (const HdGlyph* g = hd_text_glyph(p[i].ds.glyph))
+                if (g->font == 5 && g->code) ch = (char)g->code; // font H, the battle HUD's big digits
+        if (!ch && p[i].rect) ch = digit_of(p[i].ds, p[i].u0, p[i].v0, p[i].tw, p[i].th);
         if (ch) { digits.push_back({p[i].x0, ch}); continue; }
         if (p[i].tw == 32 && p[i].th == 32 && !p[i].rect) { if (!(p[i].flags & PF_SEMI)) icon = i; continue; } // the icon, its shadow
         others++;

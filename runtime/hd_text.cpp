@@ -16,8 +16,8 @@
 #include <cstring>
 #include <unordered_map>
 
-struct KnownGlyph { u64 hash; u8 w, h, style, code; }; // style: see HdGlyph; + 4 = a gradient font (entries 1..7 the fill);
-                                                       // code: the character (0: not known)
+struct KnownGlyph { u64 hash; u8 w, h, style, code, font; }; // style: see HdGlyph; + 4 = a gradient font (entries 1..7 the fill);
+                                                       // code: the character (0: not known); font: 0-6 A B C D E H I
 static const KnownGlyph k_glyphs[] = {
 #include "glyph_hashes.inc"
 };
@@ -94,6 +94,7 @@ static int find(u16 texpage, u16 clut, int u0, int v0, int w, int h) {
     if (kn == known.end()) return -1;
     g.style = kn->second->style & 3;
     g.code = kn->second->code;
+    g.font = kn->second->font;
     const bool grad = (kn->second->style & 4) != 0;
     const int cx = (clut & 0x3F) * 16, cy = (clut >> 6) & 0x1FF;
     u64 key = x;
@@ -101,6 +102,20 @@ static int find(u16 texpage, u16 clut, int u0, int v0, int w, int h) {
         g.pal[k] = vram[cy * 1024 + ((cx + k) & 1023)];
         mix(key, g.pal[k]);
     }
+    // font = volter: the glyph's metrics (the same letter in a 640-wide mode is a letter of its own)
+    if (g_settings.font == 1)
+        if (const VolterGlyph* v = volter_glyph(g.code)) {
+            // font pixels in half texels, per font (A B C D E H I): Volter's capitals about as tall as the game's
+            static const u8 k_px2[7] = {2, 2, 3, 3, 4, 4, 2};
+            const DisplayInfo d = gpu_display();
+            const int sq = d.w > 0 && d.h > 0 && d.w * 240 >= 480 * std::max(d.h, 200) ? 2 : 1;
+            g.vp = k_px2[std::min<int>(g.font, 6)];
+            g.vsq = (u8)sq;
+            g.vadv = v->w;
+            g.vw = (u8)(((v->w + 2) * g.vp * sq + 1) / 2);
+            g.vh = (u8)(((VOLTER_ROWS + 2) * g.vp + 1) / 2);
+            mix(key, 0x10000u + sq);
+        }
     auto it = s_by_key.find(key);
     if (it != s_by_key.end()) return it->second;
     // rim and letter colours: the darkest and brightest opaque entries the letter uses (a gradient letter's
@@ -186,11 +201,12 @@ void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh) {
         }
 }
 // ---------------------------------------------------------------- font = volter
-// The letter drawn in Volter-Bold instead: its cell in the glyph atlas ((w + 2 * HD_TEXT_PAD) x (h + 2 * HD_TEXT_PAD)
-// texels at HD_TEXT_K pixels each) filled on the CPU as ps_glyph would: coverage 1 the letter, 0 its rim (a 1-pixel
-// outline in the game's rim colour), opacity, fill (a gradient letter's inside: the letter) and the fill's position
-// (top to bottom). The font's capitals stand on the sprite's bottom, as tall as the game's letter (whole font pixels
-// of the cell where it fits, else as many as fit), centred across. Pixels hard-edged: the letters stay pixel art.
+// The letter drawn in Volter-Bold instead, in a sprite of its own size (HdGlyph::vw x vh; gpu.cpp sets each line of
+// letters again with Volter's advances, text_flush): its cell in the glyph atlas, (vw + 2 * HD_TEXT_PAD) x
+// (vh + 2 * HD_TEXT_PAD) texels at HD_TEXT_K pixels each, filled on the CPU as ps_glyph would: coverage 1 the letter,
+// 0 its rim (a font pixel of outline in the game's rim colour), opacity, fill (a gradient letter's inside: the letter)
+// and the fill's position (top to bottom). Font pixels are whole half texels (per font: k_px2), so the letters stay
+// crisp pixel art of one size in every line.
 static const VolterGlyph k_volter[] = {
 #include "volter_font.inc"
 };
@@ -201,22 +217,15 @@ const VolterGlyph* volter_glyph(u8 code) {
 }
 
 bool hd_text_volter(const HdGlyph& g, u32* rgba, int cw, int ch) {
-    if (g_settings.font != 1) return false;
+    if (g_settings.font != 1 || !g.vw) return false;
     const VolterGlyph* v = volter_glyph(g.code);
     if (!v) return false;
     memset(rgba, 0, (size_t)cw * ch * 4);
-    // the font pixel, p tall and px wide (square on screen: a texel of a 640-wide mode is half as wide as tall): the
-    // capitals (7 rows), their outline and a row of air as tall as the letter, narrower where the game's letter is narrower
-    const DisplayInfo d = gpu_display();
-    const double sq = d.w > 0 && d.h > 0 ? std::clamp((d.w / 320.0) / (std::max(d.h, 200) / 240.0), 0.5, 3.0) : 1.0;
-    const int p = std::max(2, g.h * HD_TEXT_K / 10);
-    const double px = std::min(p * sq, (double)cw / (v->w + 2)); // a letter wider than the game's: narrower, as tall
-    const int base = (HD_TEXT_PAD + g.h) * HD_TEXT_K - p;     // the baseline row's top: one pixel of outline below it
-    const int left = (int)((cw - v->w * px) / 2);
+    const int py = g.vp * HD_TEXT_K / 2, px = g.vp * g.vsq * HD_TEXT_K / 2, o = HD_TEXT_PAD * HD_TEXT_K; // cell pixels
     auto on = [&](int r, int c) { return r >= 0 && r < VOLTER_ROWS && c >= 0 && c < v->w && (v->rows[r] >> c & 1); };
-    for (int y = 0; y < ch; y++)
-        for (int x = 0; x < cw; x++) {
-            const int r = (int)std::floor((double)(y - base) / p) + VOLTER_TOP, c = (int)std::floor((x - left) / px);
+    for (int y = o; y < ch - o; y++)
+        for (int x = o; x < cw - o; x++) {
+            const int r = (y - o) / py - 1, c = (x - o) / px - 1; // a font pixel of outline all round
             bool letter = on(r, c), rim = false;
             for (int dy = -1; dy <= 1 && !letter; dy++)
                 for (int dx = -1; dx <= 1; dx++) rim |= on(r + dy, c + dx);
