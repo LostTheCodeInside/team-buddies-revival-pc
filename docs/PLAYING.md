@@ -45,6 +45,7 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `aspect` | `4:3`, `16:9` (default), `wide` (the window's shape), `stretch`, `pixels` (whole-number scaling) |
 | `widescreen_hack` | widens the 3D view (to 16:9, or to the window's shape with `aspect = wide`); use it with `aspect = 16:9` or `wide`: with `stretch` in a 4:3 window the 3D looks squeezed (default `true`; the HUD stays in the screen's corners, see `widescreen_2d`) |
 | `widescreen_2d` | with `widescreen_hack`: screens without 3D stay 4:3, the HUD keeps its width (default `true`) |
+| `hud_scale` | the battle HUD's size in percent, 50–100 (default `75`; `100` = the original): health, ammo, the map and the timer get smaller towards their own corner or edge (hardware renderer, with `widescreen_2d`) |
 | `pgxp` | steadier 3D: corners between pixels, textures in perspective (default `true`; hardware renderer) |
 | `texture_filtering` | `off` (original texels), `bilinear` (small sprites such as text stay sharp), `xbr` (pixel art redrawn with smooth edges; heavy above 4x resolution), `ai` (`xbr`, and menus, pictures and sprites redrawn by a small neural network on the CPU; `xbr` until each one is ready) (F7) |
 | `xbr_cache_mb` | MB of video memory keeping what `xbr`/`ai` redrew (default `64`; `0` = off, `ai` works as `xbr`) |

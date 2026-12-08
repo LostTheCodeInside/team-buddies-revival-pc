@@ -501,7 +501,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_NAV = 10, ID_TABS = 20, ID_RESET = 30, ID_CHOOSE, ID_PLAY, ID_PLAY_BIG, ID_DISC_ROW,
     ID_RENDERER = 40, ID_SCALE, ID_TRUECOLOR, ID_TEXFILTER, ID_VSYNC, ID_FRAMERATE, ID_AA, ID_HDTEXT, ID_RECOMMEND,
     ID_AICLEAR = 49,
-    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES,
+    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES, ID_HUDSCALE,
     ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
@@ -867,7 +867,7 @@ static void reset_tab() {
     Settings& s = g_settings;
     switch (s_tab) {
     case 0: s.renderer = d.renderer; s.scale = d.scale; s.anti_aliasing = d.anti_aliasing; s.frame_rate = d.frame_rate; s.true_color = d.true_color; s.texture_filter = d.texture_filter; s.hd_text = d.hd_text; break;
-    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; break;
+    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; s.hud_scale = d.hud_scale; break;
     case 2: // CPU speed and smooth sound are set in the ini only, so Reset leaves them
         s.skip_intro = d.skip_intro; s.volume = d.volume;
         s.check_updates = d.check_updates; s.discord = d.discord; break;
@@ -1111,7 +1111,7 @@ static void page_settings() {
     fill({ix + 8, ty + 45, iw - 16, 3}, col::primary, 1.5f);
 
     bool hw = s.renderer == 1;
-    s_rows = s_tab == 0 ? 8 : s_tab == 1 ? 7 : 6; // Graphics has 8 rows, Display 7
+    s_rows = s_tab == 0 || s_tab == 1 ? 8 : 6; // Graphics and Display have 8 rows
     switch (s_tab) {
     case 0: {
         std::vector<std::wstring> ren = {L"Hardware", L"Software"};
@@ -1274,6 +1274,18 @@ static void page_settings() {
                        L"Frames per second in the top left, next to the game's own rate (Shift+F10)", 52),
                    s.show_fps))
             save();
+        {
+            static const int hud_pct[] = {60, 75, 90, 100};
+            std::vector<std::wstring> hs = {L"60%", L"75%", L"90%", L"100%"};
+            int hv = 1;
+            for (int i = 0; i < 4; i++) if (hud_pct[i] == s.hud_scale) hv = i;
+            if (s.hud_scale != hud_pct[hv]) { hs.push_back(std::to_wstring(s.hud_scale) + L"%"); hv = 4; }
+            if (segmented(ID_HUDSCALE, row(7, L"HUD size", L"Health, ammo and the map, each in its corner",
+                                         segmented_width(hs)), hs, hv) && hv < 4) {
+                s.hud_scale = hud_pct[hv];
+                save();
+            }
+        }
         break;
     }
     case 2: {

@@ -157,6 +157,7 @@ struct GpuDrawState {
     u8 icon_u = 0, icon_v = 0, icon_w = 0, icon_h = 0; // texel rectangle the glyph replaces
     s16 glyph = -1;        // >= 0: a letter of the game's fonts, drawn from its HD reconstruction (hd_text.cpp)
     float w2k = 1.f, w2c = 0.f; // widescreen 2D (gpu.cpp): a HUD primitive's x drawn at w2c + (x - w2c) * w2k
+    float w2ky = 1.f, w2cy = 0.f; // and its y at w2cy + (y - w2cy) * w2ky (hud_scale: smaller, towards its corner)
 };
 enum PrimFlags { PF_TEXTURED = 1, PF_SEMI = 2, PF_RAW = 4, PF_GOURAUD = 8 };
 struct VertexF {             // sub-pixel position, for in-between frames

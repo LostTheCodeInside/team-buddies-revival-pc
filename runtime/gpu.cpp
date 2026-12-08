@@ -255,7 +255,11 @@ static void w2_flip() {
     g_gte_mark_n[g_gte_mark_cur] = 0;
 }
 
-bool gpu_frame_flat() { return g_wide2d && s_w2_flat; }
+// the widescreen hack's squeeze of x (1: off; the pass then only makes the HUD smaller, hud_scale)
+static bool w2_hack() { return g_gpu_widescreen_hack && g_gpu_widescreen_q16 < 65536; }
+static float w2_narrow() { return w2_hack() ? g_gpu_widescreen_q16 / 65536.f : 1.f; }
+
+bool gpu_frame_flat() { return g_wide2d && s_w2_flat && w2_hack(); }
 
 static void w2_emit(const W2Prim& p) {
     const GpuDrawState& ds = p.ds;
@@ -286,23 +290,30 @@ static void w2_emit(const W2Prim& p) {
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool world) {
     if (s_w2.empty()) return;
-    const float k = g_gpu_widescreen_q16 / 65536.f;
+    const float k = w2_narrow(), hs = std::clamp(g_settings.hud_scale, 50, 100) / 100.f;
     const GpuDrawState& a = s_w2[0].ds; // one drawing area for all of them
     const float left = a.clip_x1, w = (float)(a.clip_x2 - a.clip_x1 + 1);
+    const float top = a.clip_y1, h = (float)(a.clip_y2 - a.clip_y1 + 1);
     for (size_t g = 0; g < s_w2g.size(); g++) {
         const W2Group& gr = s_w2g[g];
         const size_t end = g + 1 < s_w2g.size() ? s_w2g[g + 1].first : s_w2.size();
-        const float mid = (gr.x0 + gr.x1 + 1) * 0.5f;
+        const float mid = (gr.x0 + gr.x1 + 1) * 0.5f, midy = (gr.y0 + gr.y1 + 1) * 0.5f;
         const float pivot = world ? mid : mid - left < w / 3 ? left : mid - left > w * 2 / 3 ? left + w : left + w / 2;
+        // hud_scale: the HUD smaller, towards the top or bottom edge it is near (or the middle)
+        const float pivoty = midy - top < h / 3 ? top : midy - top > h * 2 / 3 ? top + h : top + h / 2;
         const bool wide = (gr.x1 - gr.x0 + 1) * 5 >= w * 3; // pieces of a background or a bar across: as they are
         if (gpu_tracing())
-            plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0, gr.y0,
-                 gr.x1, gr.y1, pivot);
+            plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f,%.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0,
+                 gr.y0, gr.x1, gr.y1, pivot, pivoty);
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (!wide) {
-                p.ds.w2k = k;
+                p.ds.w2k = world ? k : k * hs;
                 p.ds.w2c = pivot;
+                if (!world) {
+                    p.ds.w2ky = hs;
+                    p.ds.w2cy = pivoty;
+                }
             }
             w2_emit(p);
         }
@@ -359,7 +370,7 @@ static void w2_submit(const W2Prim& p) {
 // every vblank: draw what is left, follow the settings, count vblanks without a new frame
 static void w2_vblank() {
     w2_flush();
-    const bool on = g_gpu_widescreen_hack && g_settings.widescreen_2d && g_gpu_widescreen_q16 < 65536;
+    const bool on = g_settings.widescreen_2d && (w2_hack() || g_settings.hud_scale < 100);
     if (on != g_wide2d) {
         g_wide2d = on;
         memset(g_gte_marks, 0, sizeof g_gte_marks);

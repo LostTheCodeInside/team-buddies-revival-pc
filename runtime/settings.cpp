@@ -88,6 +88,7 @@ void settings_load(const std::string& path) {
         for (int i = 0; i < AA_COUNT; i++) if (kv["anti_aliasing"] == k_aa_names[i]) s.anti_aliasing = i;
     B("widescreen_hack", s.widescreen);
     B("widescreen_2d", s.widescreen_2d);
+    I("hud_scale", s.hud_scale);
     B("pgxp", s.pgxp);
     if (kv.count("aspect"))
         for (int i = 0; i < ASPECT_COUNT; i++) if (kv["aspect"] == k_aspect_names[i]) s.aspect = i;
@@ -143,6 +144,7 @@ void settings_load(const std::string& path) {
     s.window_w = std::clamp(s.window_w, 320, 16384);
     s.window_h = std::clamp(s.window_h, 240, 16384);
     s.volume = std::clamp(s.volume, 0, 200);
+    s.hud_scale = std::clamp(s.hud_scale, 50, 100);
     s.xbr_cache_mb = std::clamp(s.xbr_cache_mb, 0, 1024);
     s.ai_disk_cache_mb = std::clamp(s.ai_disk_cache_mb, -1, 1 << 20);   // -1: no limit
     if (!(s.cpu_cpi >= 0.25 && s.cpu_cpi <= 8.0)) s.cpu_cpi = 1.0;
@@ -197,6 +199,9 @@ bool settings_save(const std::string& path) {
         f << "; with the widescreen hack: menus, loading screens and movies at 4:3, the HUD at its proper width\n";
         f << "; near the screen's edges (hardware renderer)\n";
         f << "widescreen_2d = " << b(s.widescreen_2d) << "\n";
+        f << "; hud_scale: the battle HUD's size in percent (50-100), each piece towards its own corner (hardware\n";
+        f << "; renderer, with widescreen_2d)\n";
+        f << "hud_scale = " << s.hud_scale << "\n";
         f << "; steadier 3D models: vertices placed between pixels, textures drawn with perspective (hardware renderer)\n";
         f << "pgxp = " << b(s.pgxp) << "\n";
         f << "; bilinear filtering of the final image (F5)\n";
