@@ -132,10 +132,15 @@ int main(int argc, char** argv) {
     raise_stack_limit();
 #endif
     g_base_dir = exe_dir();
+    // the launcher's map pictures may be made while a game runs: not in its log, and the settings are only read
+    bool pictures = false;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--map-pictures")) pictures = true;
+    if (pictures) g_log_path = g_base_dir + "mappics.log";
     g_ini_path = getenv("TB_INI") ? std::string(getenv("TB_INI")) : g_base_dir + "teambuddies.ini";
     const std::string& ini = g_ini_path;
     settings_load(ini);
-    if (g_settings.ai_disk_cache_clear) { // once: the switch saved back as false
+    if (g_settings.ai_disk_cache_clear && !pictures) { // once: the switch saved back as false
         ai_up::clear_disk();
         g_settings.ai_disk_cache_clear = false;
         settings_save(ini);
@@ -169,7 +174,7 @@ int main(int argc, char** argv) {
     std::string cs(cnf.begin(), cnf.end());
     if (cs.find(game_exe()) == std::string::npos)
         fatal("This disc is not Team Buddies (%s, %s).\nPlease select the correct disc image.", game_region(), game_code());
-    settings_save(ini); // the disc path is remembered only once it is known to be the game
+    if (!pictures) settings_save(ini); // the disc path is remembered only once it is known to be the game
     std::vector<u8> exe = cd_read_file(game_exe());
     if (exe.size() < 0x800) fatal("Cannot read %s from the disc", game_exe());
     // the recompiled code must match the executable on the disc

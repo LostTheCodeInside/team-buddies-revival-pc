@@ -738,10 +738,63 @@ static void cd_packs() {
 // ---- online (netplay.cpp): the host's custom level travels to the players, and a session sees that one alone
 u64 cd_pack_hash(u32 file) { const Pack* p = pack_of(file); return p ? p->map.hash : 0; }
 u32 cd_session_pack_file() { return EXTRA_FILE + s_extras; }
+// A BATTLE SELECT map's loading picture (its art with its name): the English ones are one block in BUDDIES.DAT, from
+// Battle Hill's (USA 366, European SCES-02986 664; 0: not known), in this order of the maps' files
+static const int kCoverOf[][2] = {{0, 0}, {6, 1}, {11, 2}, {8, 3}, {17, 4}, {21, 5}, {25, 6}, {31, 7}, {34, 8}, {42, 9},
+                                  {43, 10}, {44, 11}, {38, 12}, {39, 13}, {40, 14}, {41, 15}, {35, 16}, {45, 17}, {36, 18}, {37, 19}};
+static u32 cover_base() {
+    if (!strcmp(game_code(), "SCES-01923")) return 0;
+    return strcmp(game_region(), "Europe") == 0 ? 664 : 366;
+}
+// RGBA8 w x h (r low) averaged down to ow x oh, as a PNG at path
+static bool write_scaled(const std::string& path, const std::vector<u32>& rgba, int w, int h, int ow, int oh) {
+    if (w <= 0 || h <= 0 || rgba.size() < (size_t)w * h) return false;
+    tbmap::Image img;
+    img.w = ow;
+    img.h = oh;
+    img.rgba.resize((size_t)ow * oh);
+    for (int y = 0; y < oh; y++)
+        for (int x = 0; x < ow; x++) {
+            const int x0 = x * w / ow, x1 = std::max(x0 + 1, (x + 1) * w / ow), y0 = y * h / oh, y1 = std::max(y0 + 1, (y + 1) * h / oh);
+            u32 c[3] = {0, 0, 0}, n = 0;
+            for (int yy = y0; yy < y1; yy++)
+                for (int xx = x0; xx < x1; xx++, n++) {
+                    const u32 p = rgba[(size_t)yy * w + xx];
+                    c[0] += p & 255; c[1] += p >> 8 & 255; c[2] += p >> 16 & 255;
+                }
+            img.rgba[(size_t)y * ow + x] = c[0] / n | (c[1] / n) << 8 | (c[2] / n) << 16 | 0xFF000000u;
+        }
+    const std::vector<u8> png = tbmap::png_write(img);
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(png.data(), 1, png.size(), f) == png.size();
+    fclose(f);
+    return ok;
+}
+// a 15-bit TIM (the loading pictures' kind) as RGBA8; false for another kind
+static bool tim15_rgba(const std::vector<u8>& t, std::vector<u32>& out, int& w, int& h) {
+    if (t.size() < 20 || t[0] != 0x10 || (t[4] & 7) != 2) return false;
+    w = t[16] | t[17] << 8;
+    h = t[18] | t[19] << 8;
+    if (w <= 0 || h <= 0 || t.size() < 20 + (size_t)w * h * 2) return false;
+    out.resize((size_t)w * h);
+    for (size_t i = 0; i < out.size(); i++) {
+        const u32 p = t[20 + 2 * i] | t[21 + 2 * i] << 8;
+        out[i] = (p & 31) * 255 / 31 | ((p >> 5) & 31) * 255 / 31 << 8 | ((p >> 10) & 31) * 255 / 31 << 16 | 0xFF000000u;
+    }
+    return true;
+}
+
 // --map-pictures DIR (the launcher's map picker): each map from above as DIR/map_<n>.png (BATTLE SELECT's 0..47) and
-// DIR/custom_<id>.png, 160 x 120; maps whose level does not draw are left out. Returns how many were written.
+// DIR/custom_<id>.png, 160 x 120; maps whose level does not draw are left out. Each map's cover, its loading picture
+// (the game's art with the map's name; a custom level's loading.png), as DIR/cover_<n>.png and DIR/cover_custom_<id>.png,
+// 160 x 128 (the USA disc's 160 x 120). Returns how many were written.
 int cd_map_pictures(const std::string& dir) {
     make_dirs(dir);
+    // the custom levels' pictures of an earlier run go: a level removed, or changed so that it has no cover or does
+    // not draw, keeps none
+    for (const std::string& f : list_files(dir, ".png"))
+        if (f.compare(0, 7, "custom_") == 0 || f.compare(0, 13, "cover_custom_") == 0) file_delete(dir + PATH_SEP + f);
     auto write = [&](const std::vector<u8>& level, const std::string& name) {
         std::vector<u16> pic;
         std::string err;
@@ -768,6 +821,19 @@ int cd_map_pictures(const std::string& dir) {
     for (u32 f = 0; f < EXTRA_FILE; f++) n += dat_entry(dat_layout().levels + f, e) && write(e, "map_" + std::to_string(f));
     for (u32 m = 0; m < s_extras; m++) n += write(s_extra_data[m], "map_" + std::to_string(EXTRA_FILE + m));
     for (const Pack& p : s_packs) n += write(p.map.level, "custom_" + p.map.id);
+    const bool eu = strcmp(game_region(), "Europe") == 0;
+    const int cw = 160, ch = eu ? 128 : 120;
+    if (const u32 base = cover_base())
+        for (const auto& c : kCoverOf) {
+            std::vector<u32> rgba;
+            int w, h;
+            if (dat_entry(base + (u32)c[1], e) && tim15_rgba(e, rgba, w, h))
+                n += write_scaled(dir + PATH_SEP + "cover_" + std::to_string(c[0]) + ".png", rgba, w, h, cw, ch);
+            else plog("map pictures: cover_%d: entry %u is not a loading picture\n", c[0], base + (u32)c[1]);
+        }
+    for (const Pack& p : s_packs)
+        if (!p.map.loading.empty())
+            n += write_scaled(dir + PATH_SEP + "cover_custom_" + p.map.id + ".png", p.map.loading, p.map.loading_w, p.map.loading_h, cw, ch);
     plog("map pictures: %d written to %s\n", n, dir.c_str());
     return n;
 }

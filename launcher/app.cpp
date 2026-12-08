@@ -1665,12 +1665,37 @@ static std::string map_key(int m) {
     for (const auto& c : room_battles().custom) if (c.map == m) return "custom_" + c.id;
     return "map_" + std::to_string(m);
 }
-// the pictures: read when made, made when a map has none (once a launcher run per set of maps)
+// its cover: the game's loading picture, its art with the map's name (a custom level's loading.png)
+static std::string cover_key(int m) {
+    const std::string k = map_key(m);
+    return "cover_" + (k.compare(0, 4, "map_") == 0 ? k.substr(4) : k);
+}
+// a map's pictures in r: its cover with the map from above in a corner, or the one it has; false none
+static bool map_pictures(Rc r, const std::string& cover, const std::string& mini, float radius) {
+    using namespace ui;
+    const Picture* cv = map_picture(cover);
+    const Picture* mp = map_picture(mini);
+    if (!cv && !mp) return false;
+    image(cv ? *cv : *mp, r, radius);
+    if (cv && mp && r.w >= 90) {   // in the corner the name (in the middle) leaves free
+        const float w = r.w * 0.32f, h = w * 0.75f;
+        const Rc m = {r.r() - w - 5, r.b() - h - 5, w, h};
+        fill({m.x - 2, m.y - 2, m.w + 4, m.h + 4}, col::surface_container, radius * 0.5f + 2);
+        image(*mp, m, radius * 0.5f);
+    }
+    return true;
+}
+// the pictures: read when made; made once a launcher run (a custom level may have changed), after the maps change
+// (maps_scan) and when a map has none (once per set of maps). A game may be running: the pictures are another run of
+// it, with its own log (runtime/main.cpp).
+static bool s_pics_stale = true;
+static bool s_shooting;   // app_shots: the pictures earlier runs made, no game is run
 static void pics_tick(const std::vector<std::string>& want) {
     if (s_pics_state == 1) return;
     if (s_pics_state == 2) {
         s_pics_state = 0;
         plat::kill_timer(TIMER_PICS);
+        s_pics.clear();   // what the folder holds now (a removed level's pictures are gone)
         for (const std::wstring& f : plat::list_files(pics_dir(), L".png")) {
             std::vector<unsigned char> b;
             FILE* fp = plat::open_file(pics_dir() + f, "rb");
@@ -1690,18 +1715,25 @@ static void pics_tick(const std::vector<std::string>& want) {
         ui::request_frame();
         return;
     }
+    if (s_disc.state != 1 || s_shooting) return;
+    static bool s_read;
+    static std::wstring s_for;   // the disc they are of: another disc, its own pictures
+    if (s_for != pics_dir()) {
+        s_for = pics_dir();
+        s_pics.clear();
+        s_read = false;
+        s_pics_stale = true;
+    }
+    if (!s_read) { // what earlier runs made first: shown at once, while they are made again
+        s_read = true;
+        s_pics_state = 2;
+        pics_tick(want);
+    }
     static std::string s_tried_set;
     std::string missing;
     for (const std::string& k : want) if (!s_pics.count(k)) missing += k + ";";
-    if (missing.empty() || missing == s_tried_set || s_disc.state != 1 || s_game) return;
-    if (s_pics.empty()) { // read what earlier runs made first
-        s_pics_state = 2;
-        s_tried_set = "";
-        pics_tick(want);
-        missing.clear();
-        for (const std::string& k : want) if (!s_pics.count(k)) missing += k + ";";
-        if (missing.empty()) return;
-    }
+    if (!s_pics_stale && (missing.empty() || missing == s_tried_set)) return;
+    s_pics_stale = false;
     s_tried_set = missing;
     s_pics_exe = s_dir + game_name();
     s_pics_dir = pics_dir();
@@ -1724,13 +1756,12 @@ static void picker_open(const std::vector<int>& maps, int* to) {
 }
 
 // a map's tile: its picture (or its name's first letter), its name under it; true when clicked
-static bool map_tile(int id, Rc r, const std::string& key, const std::wstring& name, bool selected) {
+static bool map_tile(int id, Rc r, const std::string& cover, const std::string& key, const std::wstring& name, bool selected) {
     using namespace ui;
     state_layer(r, id, col::on_surface, 12);
     fill(r, selected ? col::secondary_container : col::surface_high, 12);
     const Rc pic = {r.x + 8, r.y + 8, r.w - 16, (r.w - 16) * 0.75f};
-    if (const Picture* p = map_picture(key)) image(*p, pic, 8);
-    else {
+    if (!map_pictures(pic, cover, key, 8)) {
         fill(pic, col::surface_low, 8);
         text(name.substr(0, 1), pic, F_HEADLINE, col::on_surface_variant, A_CENTER);
     }
@@ -1767,7 +1798,7 @@ static void picker_draw() {
         for (size_t i = 0; i < maps.size(); i++) {
             const Rc t = {view.x + (i % cols) * (tw + gap), y + (i / cols) * (th + gap), tw, th};
             if (t.b() < view.y || t.y > view.b()) continue;
-            if (map_tile(ID_PICK_TILE + maps[i], t, map_key(maps[i]), map_name(maps[i]), s_picker_to && *s_picker_to == maps[i])) {
+            if (map_tile(ID_PICK_TILE + maps[i], t, cover_key(maps[i]), map_key(maps[i]), map_name(maps[i]), s_picker_to && *s_picker_to == maps[i])) {
                 if (s_picker_to) *s_picker_to = maps[i];
                 s_picker = false;
                 request_frame();
@@ -1829,7 +1860,7 @@ static void page_battle(Rc r, const RoomView& v) {
         const Rc mb = {r.x + (w + gap), r.y + 42, w, 40};
         state_layer(mb, ID_BT_TILE, col::on_surface, 8);
         stroke(mb, col::outline, 8);
-        if (const Picture* p = map_picture(map_key(s_pick.map))) image(*p, {mb.x + 4, mb.y + 4, 43, 32}, 4);
+        map_pictures({mb.x + 4, mb.y + 4, 43, 32}, cover_key(s_pick.map), map_key(s_pick.map), 4);
         text(map_name(s_pick.map), {mb.x + 54, mb.y, mb.w - 84, mb.h}, F_BODY, col::on_surface);
         icon(ic::chevron, {mb.r() - 30, mb.y, 24, mb.h}, col::on_surface_variant);
         if (live && clicked(ID_BT_TILE, mb)) picker_open(maps, &s_pick.map);
@@ -2133,6 +2164,13 @@ static void maps_scan() {
     s_maps_confirm = -1;
     for (const std::wstring& f : plat::list_files(maps_dir(), L".tbmap")) s_maps.push_back(map_row(maps_dir() + f, f));
     std::sort(s_maps.begin(), s_maps.end(), [](const MapRow& a, const MapRow& b) { return a.name < b.name; });
+    static std::wstring s_seen;   // a level new, gone or changed: the pictures are made again (once per change)
+    std::wstring seen;
+    for (const MapRow& m : s_maps) seen += m.file + L"/" + m.id + L"/" + m.version + L"/" + std::to_wstring(m.bytes) + L"/" + std::to_wstring(m.level) + L";";
+    if (seen != s_seen) {
+        if (!s_seen.empty() || !seen.empty()) s_pics_stale = true;
+        s_seen = seen;
+    }
 }
 
 static std::wstring kb(long long n) {
@@ -2626,7 +2664,10 @@ static void page_maps() {
              {x, view.y + 8, w, 48}, F_BODY, col::on_surface_variant, A_LEFT, true);
         return;
     }
-    const float row_h = 76;
+    std::vector<std::string> keys;
+    for (const MapRow& m : s_maps) if (m.ok) keys.push_back("custom_" + plat::to_utf8(m.id));
+    pics_tick(keys);
+    const float row_h = 96;
     const float total = row_h * (float)s_maps.size();
     if (hovered(view)) s_maps_scroll -= in.wheel * 60;
     s_maps_scroll = std::clamp(s_maps_scroll, 0.0f, std::max(0.0f, total - view.h));
@@ -2644,8 +2685,14 @@ static void page_maps() {
         const bool confirm = s_maps_confirm == (int)i;
         const std::wstring rm = confirm ? L"Remove for good" : L"Remove";
         const float rw = text_width(rm, F_LABEL) + 48, pw = m.ok ? 104 : 0, ew = m.ok ? 96 : 0;
-        text(title, {r.x + 20, r.y + 12, r.w - rw - pw - ew - 68, 24}, F_TITLE, col::on_surface);
-        text(detail, {r.x + 20, r.y + 38, r.w - rw - pw - ew - 68, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
+        // its pictures: its cover with its map from above in a corner, or the one it has
+        const std::string id = plat::to_utf8(m.id);
+        float tx = r.x + 20;
+        const float ph = r.h - 20;
+        if (m.ok && map_pictures({r.x + 12, r.y + 10, ph * 4 / 3, ph}, "cover_custom_" + id, "custom_" + id, 8)) tx = r.x + 12 + ph * 4 / 3 + 18;
+        const float tw = r.w - rw - pw - ew - 68 - (tx - r.x - 20);
+        text(title, {tx, r.y + 22, tw, 24}, F_TITLE, col::on_surface);
+        text(detail, {tx, r.y + 48, tw, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
         const Rc b = {r.x + r.w - rw - 16, r.y + (r.h - 40) / 2, rw, 40};
         if (m.ok && button_text(ID_MAPS_ROW + 4 * (int)i + 3, {b.x - pw - ew - 16, b.y, ew, 40}, L"Edit", ic::edit, !s_game)) {
             const std::wstring path = maps_dir() + m.file; // in the level editor (the Level editor page shows how far)
@@ -2848,6 +2895,7 @@ static void update_dialog() {
 
 static void draw() {
     if (!ui::begin_frame()) return;
+    pics_tick({});   // the maps' pictures, made once a launcher run
     ui::set_modal(s_dlg || s_picker);
     if (s_page != 1 || s_tab != 4) s_cap_action = -1; // the Buttons tab was left while a key slot waited
     nav();
@@ -2873,6 +2921,9 @@ static void draw() {
 // ---------------------------------------------------------------- test harness snapshots
 // TB_LAUNCHER_SHOTS=<dir>: render every page/tab (and an open menu) to PNGs, then exit
 void app_shots(const std::wstring& dir) { // dir ends in the separator
+    s_shooting = true;
+    s_pics_state = 2; // the pictures earlier runs made
+    pics_tick({});
     ui::W = kWinW;
     ui::H = kWinH;
     struct S { int page, tab; const wchar_t* name; } list[] = {

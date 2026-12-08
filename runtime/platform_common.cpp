@@ -17,6 +17,8 @@ long long g_present_block; // the last present: all the time it waited for the s
 
 // ---------------------------------------------------------------- logging
 static FILE* s_log;
+std::string g_log_path;
+
 void plog(const char* fmt, ...) {
     char buf[4096];
     va_list ap;
@@ -26,7 +28,8 @@ void plog(const char* fmt, ...) {
     static size_t written = 0;
     const size_t limit = 32u << 20; // keep the log file bounded
     if (!s_log) { // a fresh log, always written at its end: the SDL hang watchdog's stack dump adds to it through its own fd
-        const std::string path = getenv("TB_LOG") ? getenv("TB_LOG") : g_base_dir + "teambuddies.log"; // TB_LOG: test harness
+        const std::string path = getenv("TB_LOG") ? getenv("TB_LOG") // TB_LOG: test harness
+                                 : !g_log_path.empty() ? g_log_path : g_base_dir + "teambuddies.log";
         if (FILE* f = fopen(path.c_str(), "w")) fclose(f);
         s_log = fopen(path.c_str(), "a");
     }
