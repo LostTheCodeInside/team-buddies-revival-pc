@@ -89,6 +89,7 @@ void settings_load(const std::string& path) {
     B("widescreen_hack", s.widescreen);
     B("widescreen_2d", s.widescreen_2d);
     I("hud_scale", s.hud_scale);
+    if (kv.count("hud_style")) s.hud_style = kv["hud_style"] == "original" ? 0 : 1;
     B("pgxp", s.pgxp);
     if (kv.count("aspect"))
         for (int i = 0; i < ASPECT_COUNT; i++) if (kv["aspect"] == k_aspect_names[i]) s.aspect = i;
@@ -202,6 +203,8 @@ bool settings_save(const std::string& path) {
         f << "; hud_scale: the battle HUD's size in percent (50-100), each piece towards its own corner (hardware\n";
         f << "; renderer, with widescreen_2d)\n";
         f << "hud_scale = " << s.hud_scale << "\n";
+        f << "; hud_style: modern (health and ammo bottom left, crisp pixel art) or original (the game's own HUD)\n";
+        f << "hud_style = " << (s.hud_style ? "modern" : "original") << "\n";
         f << "; steadier 3D models: vertices placed between pixels, textures drawn with perspective (hardware renderer)\n";
         f << "pgxp = " << b(s.pgxp) << "\n";
         f << "; bilinear filtering of the final image (F5)\n";

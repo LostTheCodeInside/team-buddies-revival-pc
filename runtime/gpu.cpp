@@ -247,6 +247,7 @@ static bool w2_frame3d() { return g_gte_mark_n[0] + g_gte_mark_n[1] >= 64; } // 
 static void w2_flip() {
     s_w2_vbl = 0;
     g_gte_frame++; // PGXP: what RTPS / RTPT left before the last frame is stale
+    hud_modern_frame();
     if (!g_wide2d) return;
     s_w2_flat_run = w2_frame3d() ? 0 : s_w2_flat_run + 1;
     s_w2_flat = s_w2_flat_run >= 2; // two in a row: one odd frame does not switch
@@ -305,6 +306,30 @@ static void w2_flush(bool world) {
         if (gpu_tracing())
             plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f,%.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0,
                  gr.y0, gr.x1, gr.y1, pivot, pivoty);
+        if (!world && !wide && hud_modern_on()) { // hud_style = modern: health, ammo and timer drawn by hud_modern.cpp
+            std::vector<HudPrim> hp;
+            for (size_t i = gr.first; i < end; i++) {
+                const W2Prim& p = s_w2[i];
+                HudPrim h = {p.ds, p.flags, p.kind == W2_RECT, 0, 0, 0, 0, 0, 0, 0, 0};
+                if (p.kind == W2_RECT) {
+                    h.x0 = p.v[0].x; h.y0 = p.v[0].y; h.x1 = p.v[0].x + p.w - 1; h.y1 = p.v[0].y + p.h - 1;
+                    h.u0 = p.v[0].u; h.v0 = p.v[0].v; h.tw = p.w; h.th = p.h;
+                } else {
+                    int u1 = 0, v1 = 0;
+                    h.x0 = h.y0 = 1 << 20; h.x1 = h.y1 = -(1 << 20); h.u0 = h.v0 = 255;
+                    for (int k = 0; k < p.n; k++) {
+                        h.x0 = std::min(h.x0, (int)p.v[k].x); h.x1 = std::max(h.x1, (int)p.v[k].x);
+                        h.y0 = std::min(h.y0, (int)p.v[k].y); h.y1 = std::max(h.y1, (int)p.v[k].y);
+                        h.u0 = std::min<int>(h.u0, p.v[k].u); u1 = std::max<int>(u1, p.v[k].u);
+                        h.v0 = std::min<int>(h.v0, p.v[k].v); v1 = std::max<int>(v1, p.v[k].v);
+                    }
+                    h.tw = u1 - h.u0 + 1;
+                    h.th = v1 - h.v0 + 1;
+                }
+                hp.push_back(h);
+            }
+            if (hud_modern_take(hp.data(), (int)hp.size(), a.clip_x1, a.clip_y1, (int)w, (int)h, gpu_display().w)) continue;
+        }
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
             if (!wide) {
@@ -370,7 +395,7 @@ static void w2_submit(const W2Prim& p) {
 // every vblank: draw what is left, follow the settings, count vblanks without a new frame
 static void w2_vblank() {
     w2_flush();
-    const bool on = g_settings.widescreen_2d && (w2_hack() || g_settings.hud_scale < 100);
+    const bool on = g_settings.widescreen_2d && (w2_hack() || g_settings.hud_scale < 100 || hud_modern_on());
     if (on != g_wide2d) {
         g_wide2d = on;
         memset(g_gte_marks, 0, sizeof g_gte_marks);

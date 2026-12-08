@@ -302,6 +302,19 @@ void platform_restart_shown();        // ...up to the ONLINE screen (online_menu
 bool platform_restart_hidden();       // such a restart is under way (gpu.cpp: the window keeps its last picture)
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
+// hud_style = modern (hud_modern.cpp): a 2D primitive of a HUD group, as gpu.cpp's widescreen 2D pass holds it
+struct HudPrim {
+    GpuDrawState ds;
+    int flags;
+    bool rect;              // a sprite (else a polygon)
+    int x0, y0, x1, y1;     // screen bounds, VRAM pixels, inclusive
+    int u0, v0, tw, th;     // the texels it covers
+};
+bool hud_modern_on();
+// a HUD group of the frame (drawing area x, y, w, h; the display's width): true = it is the health, the ammo or the
+// timer, now drawn by hud_modern.cpp (the caller leaves its primitives out)
+bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+void hud_modern_frame();              // a frame was shown: what its HUD groups said becomes what is drawn
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;
 extern std::string g_base_dir;

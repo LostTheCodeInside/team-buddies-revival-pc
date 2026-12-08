@@ -24,7 +24,8 @@ static SDL_GPUTransferBuffer* s_image_up;
 static int s_image_w, s_image_h;
 static SDL_GPUGraphicsPipeline* s_pipe_ov_window, * s_pipe_ov_shot; // the FPS counter's chip (premultiplied alpha)
 struct OverlayTex { SDL_GPUTexture* tex; SDL_GPUTransferBuffer* up; int w, h; unsigned version; };
-static OverlayTex s_ov[3]; // the chips over the picture: the FPS counter, the notices, the ping
+static const int OV_N = 5;
+static OverlayTex s_ov[OV_N]; // over the picture: the modern HUD (2), the FPS counter, the notices, the ping
 // SDL GPU has no timer queries and does not report video memory: the FPS counter leaves both out
 int present_gpu_us() { return -1; }
 int present_vram_mb() { return -1; }
@@ -323,7 +324,7 @@ static bool overlay_upload(SDL_GPUCommandBuffer* cmd, const FpsOverlay* o, Overl
 
 static void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int tw, int th, SDL_GPUGraphicsPipeline* pipe,
                  SDL_GPUTexture* tex, float u0, float v0, float u1, float v1, int native_h, bool enabled,
-                 SDL_GPUGraphicsPipeline* ov_pipe, const FpsOverlay* const ovs[3]) {
+                 SDL_GPUGraphicsPipeline* ov_pipe, const FpsOverlay* const ovs[OV_N]) {
     SDL_GPUColorTargetInfo ct = {};
     ct.texture = target;
     ct.clear_color = {0, 0, 0, 1};
@@ -343,7 +344,7 @@ static void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int tw, int 
         SDL_BindGPUFragmentSamplers(rp, 0, &b, 1);
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
     }
-    for (int i = 0; i < 3 && ov_pipe; i++) {
+    for (int i = 0; i < OV_N && ov_pipe; i++) {
         const FpsOverlay* ov = ovs[i];
         if (!ov) continue;
         SDL_GPUViewport vp = {(float)ov->x, (float)ov->y, (float)ov->w, (float)ov->h, 0, 1};
@@ -374,8 +375,10 @@ bool sdl_show(SDL_GPUTexture* tex, int tex_w, int tex_h, float u0, float v0, flo
     apply_present_mode();
     if (tex_w <= 0 || tex_h <= 0) tex = nullptr;
     SDL_GPUCommandBuffer* cmd = sdl_cmd();
-    const FpsOverlay* ov[3] = {fps_overlay(wh), notice_overlay(ww, wh), ping_overlay(ww, wh)};
-    for (int i = 0; i < 3; i++)
+    const FpsOverlay* hud[2] = {};
+    hud_modern_overlays(ww, wh, hud);
+    const FpsOverlay* ov[OV_N] = {hud[0], hud[1], fps_overlay(wh), notice_overlay(ww, wh), ping_overlay(ww, wh)};
+    for (int i = 0; i < OV_N; i++)
         if (!overlay_upload(cmd, ov[i], s_ov[i])) ov[i] = nullptr;
     const bool shot = (s_reshow ? s_reshow_shot : shot_due()) && shot_target(ww, wh);
     if (shot) {

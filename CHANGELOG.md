@@ -6,6 +6,8 @@
 - A new install opens in 16:9: widescreen on, a 1600 × 900 window (smaller if the screen is), and the internal
   resolution that fills it, so the HUD sits sharp in the screen's corners. Settings you already have stay as they are.
 - The battle HUD is smaller (HUD size in the launcher's Display tab, 75% by default), each piece in its corner.
+- Modern HUD: health and ammo stacked in the bottom-left corner and the timer at the top, redrawn as crisp pixel art
+  with the Volter font (`hud_style = original` brings back the game's own).
 
 ## 0.11.0 - 2026-12-08
 
