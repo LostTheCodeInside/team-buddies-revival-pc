@@ -230,6 +230,9 @@ void extra_off();
 void extra_label(CPU* c);
 void bases_online(CPU* c);
 void bases_online_end(CPU* c);
+// the European disc's language screen (LNG), from the recompiler's entry hook: the language to take without showing
+// it (its screen's order: 0 English, 1 Italian, 2 Spanish), -1 = show it (platform_common.cpp)
+int rt_language();
 // online TEAM SELECT (online_menu.cpp), from the recompiler's entry hooks: the stars, and what makes way for six panels
 bool online_no_stars();
 bool online_ts_hide(u32 ra);

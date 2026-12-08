@@ -62,13 +62,15 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `volume` | 0–200 (percent): 100 is the original loudness; above it is louder, with the loudest peaks rounded off instead of crackling |
 | `vibration` | controller rumble |
 | `analog_stick` | `true` / `false`: the controller works as a DualShock in analog mode, so the left stick walks in any direction (default `true`); `false`: 8 directions, the stick works like the d-pad. Online the host's setting counts for every player |
-| `skip_intro` | tap Start through the logos, intro movies and title at boot |
+| `skip_intro` | `true` / `false`: the game opens at the main menu, the logos and intro movies are neither shown nor heard (default `true`; the European disc still asks for the language) |
+| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game is in English |
 | `fast_loading` | `true` / `false`: loading screens run as fast as the PC allows, online too (default `true`) |
 | `check_updates` | `true` / `false`: the launcher asks GitHub for a newer release when it opens; "Update now" installs a signed one and keeps settings and saves |
 | `discord_presence` | `true` / `false`: Discord shows that you're playing and where (menus, story map, battle, a movie); needs the Discord app running on the same PC |
 | `button_icons` | `auto` (prompts follow the device used last), `playstation`, `xbox`, `keyboard` |
 | `key_<button>`, `pad_<button>` | what presses each PlayStation button (`up`, `down`, `left`, `right`, `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`, `l3`, `r3`) and `fast_forward`: `key_` takes up to two keys, comma-separated (`Z`, `Space`, `Page Down`, `Num 5`, `Left Shift`, ...; `none` = no key), `pad_` one controller button (`south`, `east`, `west`, `north`, `back`, `start`, `left_shoulder`, `right_trigger`, `dpad_up`, ...; `none`). A value the game doesn't know keeps the default. The launcher's Buttons tab (Settings) sets all but `fast_forward` |
 | `online_address`, `online_port` | last host joined and UDP port (ONLINE menu, F9 dialog) |
+| `nickname` | the name the other online players see (up to 15 characters; empty = Player N) |
 | `match_server` | matchmaking server (`host[:port]`, default port 7847) for Quick Match and room codes; default: the project's public server; empty = direct play only |
 | `log_level` | 0 = errors only, 1 = warnings (default), 2 = live status log + console window |
 
@@ -113,7 +115,15 @@ can't be reached, a *PRIVATE* room opens without a code and says why; friends th
 
 F9 opens the same choice as a window (on Linux the address is asked by `zenity` or `kdialog`). Command line:
 `--quick [port]`, `--room [port]`, `--listed [port]`, `--code <CODE>`, `--host [port]`, `--join <address>[:port]`,
-`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames).
+`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames),
+`--exit-after-session` (leaving the waiting room or the session closes the game instead of restarting it offline).
+
+The launcher's *Online* page does the same with the mouse and keyboard: Quick Match, a new public or private room,
+a room code to type, and the open rooms of the server for your disc, each with a Join button. The game opens in
+that room's waiting room, and the launcher comes back once you leave it or the session ends. The waiting room itself
+shows in the launcher (the game runs it unseen): the room code, the players, quick chat, and for the host the battle
+(type, map, limit and toys, the maps that fit the room's players) and *Start match*. Every player's game then goes
+through BATTLE SELECT and TEAM SELECT by itself and opens in the battle.
 
 ### Waiting room
 

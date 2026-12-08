@@ -155,7 +155,7 @@ static bool s_show_exact; // the picture is already at its size in the window: s
 static ID3D11PixelShader* s_ps_overlay;   // the chips over the picture
 static ID3D11BlendState* s_blend_premul;
 struct OverlayTex { ID3D11Texture2D* tex; ID3D11ShaderResourceView* srv; int w, h; unsigned version; };
-static OverlayTex s_ov[5];                // the modern HUD (2), the FPS counter, the notices, the ping
+static OverlayTex s_ov[6];                // the modern HUD (3), the FPS counter, the notices, the ping
 const char* present_backend() { return "DX11"; }
 // The FPS counter's GPU time: two timestamp queries around everything drawn between two presents, read back a
 // few frames later without waiting for the GPU. -1 until a frame was read (or the driver has no such queries).
@@ -599,13 +599,12 @@ bool d3d_show(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float
         ID3D11ShaderResourceView* none = nullptr;
         s_ctx->PSSetShaderResources(0, 1, &none);
     }
-    const FpsOverlay* hud[2] = {};
+    const FpsOverlay* hud[3] = {};
     hud_modern_overlays(ww, wh, hud);
-    draw_overlay(hud[0], s_ov[0]);
-    draw_overlay(hud[1], s_ov[1]);
-    draw_overlay(fps_overlay(wh), s_ov[2]);
-    draw_overlay(notice_overlay(ww, wh), s_ov[3]);
-    draw_overlay(ping_overlay(ww, wh), s_ov[4]);
+    for (int i = 0; i < 3; i++) draw_overlay(hud[i], s_ov[i]);
+    draw_overlay(fps_overlay(wh), s_ov[3]);
+    draw_overlay(notice_overlay(ww, wh), s_ov[4]);
+    draw_overlay(ping_overlay(ww, wh), s_ov[5]);
     if (s_reshow ? s_reshow_shot : shot_due()) capture_backbuffer();
     gpu_timer_end();
     LARGE_INTEGER p0, p1;
@@ -757,6 +756,16 @@ void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enab
     s_show_exact = true;
     d3d_present_texture(f, 0, 0, 1, 1, ow, oh, h, enabled);
     s_show_exact = false;
+}
+
+void platform_show_window() {
+    if (!s_hwnd) return;
+    ShowWindow(s_hwnd, SW_SHOW);
+    SetForegroundWindow(s_hwnd);
+    if (g_settings.display != DISPLAY_WINDOW) { // fullscreen waited for the window to show
+        s_full_mode = g_settings.display;
+        set_fullscreen(true);
+    }
 }
 
 void platform_hold_frame() {
@@ -1133,13 +1142,13 @@ bool platform_init() {
     const bool hidden = hidden_run();
     if (!hidden) size_for_dpi(); // hidden test runs keep window_width x window_height pixels
     if (hidden) SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-    else ShowWindow(s_hwnd, SW_SHOW);
+    else if (!launcher_background()) ShowWindow(s_hwnd, SW_SHOW); // --background: shown when the match begins
     if (!d3d_init()) fatal("Direct3D 11 is not available");
     if (hidden) {
         IDXGIDevice* dx = nullptr;
         if (SUCCEEDED(s_dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx))) { dx->SetGPUThreadPriority(-7); dx->Release(); }
         plog("hidden test run: no window, no sound, low priority\n");
-    } else if (g_settings.display != DISPLAY_WINDOW) {
+    } else if (g_settings.display != DISPLAY_WINDOW && !launcher_background()) { // --background: at the match
         s_full_mode = g_settings.display;
         set_fullscreen(true);
     }

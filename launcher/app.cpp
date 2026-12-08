@@ -7,6 +7,7 @@
 #include "settings.h"
 #include "update.h"
 #include "update_impl.h" // release_notes: the snapshots feed it a release as GitHub sends it
+#include "online.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -17,10 +18,14 @@
 #include <cwctype>
 #include <filesystem>
 #include <initializer_list>
+#include <mutex>
+#include <thread>
+#include <cstring>
+#include <cstdint>
 
 static const float kWinW = 1040, kWinH = 680;  // DIPs
 static const float kNavW = 248, kFooterH = 80;
-enum { TIMER_POLL = 1, TIMER_SNACK, TIMER_PROGRESS, TIMER_DLG_PAD };
+enum { TIMER_POLL = 1, TIMER_SNACK, TIMER_PROGRESS, TIMER_DLG_PAD, TIMER_ROOM };
 
 // ---------------------------------------------------------------- text helpers
 static std::wstring file_name(const std::wstring& p) {
@@ -67,7 +72,7 @@ static std::wstring s_dir;         // folder of the launcher (and the game)
 static std::string s_ini;          // teambuddies.ini (TB_INI overrides, like the game)
 static std::wstring s_saves;       // savedata/SLUS-00869 (TB_CARD_DIR overrides the savedata root, like the game)
 static std::wstring s_legacy;      // folder of old cardN.mcd images
-static int s_page = 0;             // 0 play, 1 settings, 2 patch notes
+static int s_page = 0;             // 0 play, 1 settings, 2 patch notes, 3 online
 static int s_tab = 0;              // settings: graphics, display, game, controls
 static bool s_game;                // the game is running
 static std::wstring s_snack;       // M3 snackbar message
@@ -79,12 +84,13 @@ static int s_update = UPD_IDLE;
 static std::wstring s_update_tag;  // the newer release's version (UPD_AVAILABLE and after)
 static bool s_play_after_choose;   // Play was pressed with no disc: start once one is chosen
 
-struct DiscInfo { int state = 0; std::wstring title, detail, code; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
-// the discs the port knows: the boot executable's name in SYSTEM.CNF, the game's code (its save folder), the region.
-// The game itself accepts only the disc it was recompiled from; the launcher names what it sees.
-struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; };
-static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA"}, {"SCES_029.86", L"SCES-02986", L"Europe"},
-                                     {"SCES_019.23", L"SCES-01923", L"Europe"}};
+// the discs the port knows: the boot executable's name in SYSTEM.CNF, the game's code (its save folder), the region
+// and what the game recompiled from that disc is called after plat::kGameExe's name ("TeamBuddiesEU").
+// A game accepts only the disc it was recompiled from: the launcher starts the one of the disc it sees.
+struct KnownDisc { const char* key; const wchar_t* code; const wchar_t* region; const wchar_t* exe_suffix; };
+static const KnownDisc k_discs[] = {{"SLUS_008.69", L"SLUS-00869", L"USA", L""}, {"SCES_029.86", L"SCES-02986", L"Europe", L"EU"},
+                                     {"SCES_019.23", L"SCES-01923", L"Europe", L"EU2"}};
+struct DiscInfo { int state = 0; std::wstring title, detail, code; const KnownDisc* known = nullptr; } static s_disc; // 0 none, 1 recognised, 2 other game, 3 missing
 static const wchar_t* const kDefaultCode = L"SLUS-00869";
 static std::wstring s_saves_root;   // savedata/ (or TB_CARD_DIR): s_saves is this + the disc's code
 struct SaveInfo { int count = 0; long long newest = 0; bool legacy = false; } static s_save;
@@ -166,6 +172,7 @@ static void check_disc() {
     s_disc.title = found ? L"Team Buddies (" + std::wstring(found->region) + L")" : L"Not Team Buddies";
     s_disc.detail = found ? file_name(path) + L" · " + found->code : file_name(path) + L" · the port needs " + needs;
     s_disc.code = found ? found->code : L"";
+    s_disc.known = found;
     s_saves = s_saves_root + (found ? found->code : kDefaultCode) + plat::kSep;
 }
 
@@ -290,7 +297,38 @@ static void refresh_all() {
 static void play();
 static void choose_disc() { plat::choose_disc(); }
 
-void app_disc_chosen(const std::wstring& path) {
+// the .cue that lists this track file, in its folder ("" if none): a .bin was picked instead of its .cue
+static std::wstring cue_of(const std::wstring& track) {
+    std::wstring want = file_name(track);
+    std::transform(want.begin(), want.end(), want.begin(), ::towlower);
+    for (const std::wstring& n : plat::list_files(dir_of(track), L".cue")) {
+        const std::wstring cue = dir_of(track) + file_name(n);
+        FILE* f = plat::open_file(cue, "rb");
+        if (!f) continue;
+        char line[1024];
+        bool lists = false;
+        while (!lists && fgets(line, sizeof line, f)) {
+            const std::string ln = line;
+            const size_t p = ln.find("FILE"), q0 = p == std::string::npos ? p : ln.find('"', p);
+            const size_t q1 = q0 == std::string::npos ? q0 : ln.find('"', q0 + 1);
+            if (q1 == std::string::npos) continue;
+            std::wstring name = file_name(plat::from_ini_path(ln.substr(q0 + 1, q1 - q0 - 1)));
+            std::transform(name.begin(), name.end(), name.begin(), ::towlower);
+            lists = name == want;
+        }
+        fclose(f);
+        if (lists) return cue;
+    }
+    return L"";
+}
+
+void app_disc_chosen(const std::wstring& picked) {
+    std::wstring path = picked, low = picked;
+    std::transform(low.begin(), low.end(), low.begin(), ::towlower);
+    if (low.size() < 4 || low.substr(low.size() - 4) != L".cue") { // the game opens the .cue (it lists the tracks)
+        path = cue_of(picked);
+        if (path.empty()) { snack(L"Pick the .cue file of the disc image, not " + file_name(picked) + L"."); return; }
+    }
     std::string a;
     if (!plat::to_ini_path(path, a)) { snack(L"That folder name has characters the game can't open. Move the disc image to a plain-named folder."); return; }
     g_settings.disc = a;
@@ -302,17 +340,40 @@ void app_disc_chosen(const std::wstring& path) {
 }
 
 // ---------------------------------------------------------------- game process
-static void play() {
+static void start(const std::vector<std::string>& args, bool hide = true);
+static void play() { start({}); }
+static void room_ended();
+
+// the game for the disc at hand (an unknown disc: the first one's, which says what it needs)
+static std::wstring game_name() {
+    std::wstring name = plat::kGameExe;
+    if (s_disc.known) {
+        const size_t dot = name.rfind(L'.');
+        name.insert(dot == std::wstring::npos ? name.size() : dot, s_disc.known->exe_suffix);
+    }
+    return name;
+}
+
+// args: the ONLINE page's room to go to (none: the game as usual); hide: the launcher hides at once
+static void start(const std::vector<std::string>& args, bool hide) {
     if (s_game) return;
     if (s_update == UPD_INSTALLING || s_update == UPD_RESTARTING) return; // the game's files may be mid-swap
-    const std::wstring exe = s_dir + plat::kGameExe;
-    if (!exists(exe)) { snack(std::wstring(plat::kGameExe) + L" is missing from this folder."); return; }
     if (s_disc.state == 3 || s_disc.state == 0) { s_play_after_choose = true; choose_disc(); return; }
+    const std::wstring name = game_name();
+    const std::wstring exe = s_dir + name;
+    if (!exists(exe)) {
+        snack(s_disc.known && s_disc.known->exe_suffix[0]
+                  ? L"This folder has no game for the " + std::wstring(s_disc.known->region) + L" disc (" + name + L" is missing)."
+                  : name + L" is missing from this folder.");
+        return;
+    }
     save();
     // let the game own the controllers while it runs
     if (SDL_WasInit(SDL_INIT_GAMEPAD)) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     std::wstring err;
-    if (!plat::start_game(exe, s_dir, err)) {
+    online_list_stop(); // the game asks the server itself
+    plat::text_input(false);
+    if (!plat::start_game(exe, s_dir, args, err, hide)) {
         snack(L"Couldn't start the game (" + err + L").");
         SDL_InitSubSystem(SDL_INIT_GAMEPAD);
         return;
@@ -323,6 +384,7 @@ static void play() {
 
 static void game_exited(int code) {
     s_game = false;
+    room_ended();
     settings_load(s_ini); // the game saves hotkey changes (F2-F11) on exit
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     refresh_all();
@@ -502,10 +564,14 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_RENDERER = 40, ID_SCALE, ID_TRUECOLOR, ID_TEXFILTER, ID_VSYNC, ID_FRAMERATE, ID_AA, ID_HDTEXT, ID_RECOMMEND,
     ID_AICLEAR = 49,
     ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES, ID_HUDSCALE,
-    ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH,
+    ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH, ID_LANGUAGE,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
+    ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
+    ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
+    ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
+    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, // the host's battle
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
 };
 
@@ -576,18 +642,23 @@ static void nav() {
     text(L"TEAM", {28, 34, 200, 32}, F_WORDMARK, col::on_surface);
     text(L"BUDDIES", {28, 62, 200, 32}, F_WORDMARK, col::primary);
     text(L"Native PC port", {29, 98, 200, 18}, F_BODY_SMALL, col::on_surface_variant);
-    struct Item { const wchar_t* label; wchar_t glyph; } items[] = {{L"Play", ic::play}, {L"Settings", ic::settings}, {L"Patch notes", ic::notes}};
+    // top to bottom; page: s_page's value for it (Online came last, so its number is 3)
+    struct Item { const wchar_t* label; wchar_t glyph; int page; } items[] = {
+        {L"Play", ic::play, 0}, {L"Online", ic::game, 3}, {L"Settings", ic::settings, 1}, {L"Patch notes", ic::notes, 2}};
     float y = 148;
-    float ind = anim(ID_NAV + 9, (float)s_page, 18); // the active indicator slides between items
+    int at = 0;
+    for (int i = 0; i < 4; i++) if (items[i].page == s_page) at = i;
+    float ind = anim(ID_NAV + 9, (float)at, 18); // the active indicator slides between items
     fill({16, y + ind * 56, kNavW - 32, 52}, col::secondary_container, 26);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         Rc r = {16, y + i * 56, kNavW - 32, 52};
-        bool sel = s_page == i;
-        state_layer(r, ID_NAV + i, col::on_surface, 26);
+        const int pg = items[i].page;
+        bool sel = s_page == pg;
+        state_layer(r, ID_NAV + pg, col::on_surface, 26);
         u32 fg = sel ? col::on_secondary_container : col::on_surface_variant;
         icon(items[i].glyph, {r.x + 16, r.y, 24, r.h}, fg, F_ICON_LARGE);
         text(items[i].label, {r.x + 56, r.y, r.w - 64, r.h}, F_LABEL, sel ? col::on_secondary_container : col::on_surface);
-        if (clicked(ID_NAV + i, r) && s_page != i) { s_page = i; s_notes_scroll = 0; close_popup(); request_frame(); }
+        if (clicked(ID_NAV + pg, r) && s_page != pg) { s_page = pg; s_notes_scroll = 0; close_popup(); request_frame(); }
     }
     update_panel();
 }
@@ -869,7 +940,7 @@ static void reset_tab() {
     case 0: s.renderer = d.renderer; s.scale = d.scale; s.anti_aliasing = d.anti_aliasing; s.frame_rate = d.frame_rate; s.true_color = d.true_color; s.texture_filter = d.texture_filter; s.hd_text = d.hd_text; break;
     case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; s.hud_scale = d.hud_scale; break;
     case 2: // CPU speed and smooth sound are set in the ini only, so Reset leaves them
-        s.skip_intro = d.skip_intro; s.volume = d.volume;
+        s.skip_intro = d.skip_intro; s.language = d.language; s.volume = d.volume;
         s.check_updates = d.check_updates; s.discord = d.discord; break;
     case 3: s.button_icons = d.button_icons; s.vibration = d.vibration; s.multitap = d.multitap; s.analog_stick = d.analog_stick; break;
     case 4: s.bind = d.bind; break;
@@ -1296,8 +1367,17 @@ static void page_settings() {
                    row(1, L"Skip intro movies", L"Straight to the main menu, no logos, movies or title screen", 52),
                    s.skip_intro))
             save();
+        { // the European disc's language screen, answered before it shows (rt_language in the game)
+            static const std::vector<std::wstring> langs = {L"Ask every time", L"English", L"Italiano", L"Espa\u00F1ol"};
+            int v = std::clamp(s.language + 1, 0, 3);
+            if (dropdown(ID_LANGUAGE, row(2, L"Language (European disc)", L"The game starts in it, no language screen", 200),
+                         langs, v)) {
+                s.language = v - 1;
+                save();
+            }
+        }
         // CPU speed (cpu_cycles_per_instruction) and smooth sound are set in the ini only
-        Rc vr = row(2, L"Volume", L"Music, voices and effects. 100% is how the game shipped.", 280);
+        Rc vr = row(3, L"Volume", L"Music, voices and effects. 100% is how the game shipped.", 280);
         int vol = s.volume;
         Rc track = {vr.x + 10, vr.y, vr.w - 70, vr.h};
         if (slider(ID_VOLUME, track, vol, 0, 200)) { s.volume = vol; request_frame(); }
@@ -1307,11 +1387,11 @@ static void page_settings() {
         if (!held(ID_VOLUME) && saved_volume != s.volume) { if (saved_volume >= 0) save(); saved_volume = s.volume; } // one write per drag
         text(std::to_wstring(s.volume) + L"%", {vr.r() - 48, vr.y, 48, vr.h}, F_LABEL, col::on_surface, A_RIGHT);
         if (toggle(ID_UPDATE_AUTO,
-                   row(3, L"Check for updates", L"Has a look on GitHub for a new version when the launcher opens", 52),
+                   row(4, L"Check for updates", L"Has a look on GitHub for a new version when the launcher opens", 52),
                    s.check_updates))
             save();
         if (toggle(ID_DISCORD,
-                   row(4, L"Discord status",
+                   row(5, L"Discord status",
                        L"Shows your Discord friends you're playing, and whether it's menus or a battle", 52),
                    s.discord))
             save();
@@ -1380,6 +1460,381 @@ static float notes_list(const std::vector<NoteLine>& notes, Rc view, float& scro
         fill({view.r() - 4, ty, 4, th}, col::alpha(col::on_surface_variant, 0.38f), 2);
     }
     return maxs;
+}
+
+// ---------------------------------------------------------------- the ONLINE page
+// The server's listed rooms (online.cpp), a room code to type, Quick Match and new rooms. Each starts the game of
+// the disc at hand with its room (--code, --listed, --room, --quick) and --exit-after-session: the game opens in
+// the room's waiting room and, once the room or the session is left, the launcher shows again. The list needs the
+// game's own fingerprints (build and disc, which the server matches): the game writes them (--online-ids) once per
+// game and disc, on a thread of its own.
+struct OnlineIds { int state = 0; std::wstring key; uint64_t build = 0, disc = 0; } static s_ids; // 0 none, 1 asking, 2 known, 3 failed
+static std::mutex s_ids_mutex;
+static std::string s_code;      // the room code being typed
+static std::string s_name;      // the nickname being typed (its cleaned copy is g_settings.nickname)
+static bool s_name_on = false;  // keys go to the nickname, not the room code
+static bool s_name_read = false; // s_name holds the settings' nickname
+static bool s_list_on;          // the room list runs (online_list_start)
+
+static void online_changed() { plat::post(MSG_ONLINE, 0); }
+
+// the game's fingerprints for the disc at hand: known, being asked for (false meanwhile), or failed
+static bool online_ids(uint64_t& build, uint64_t& disc) {
+    const std::wstring exe = s_dir + game_name();
+    const plat::FileInfo fe = plat::file_info(exe);
+    const std::wstring key = exe + L"|" + plat::from_ini_path(g_settings.disc) + L"|" + std::to_wstring(fe.mtime);
+    std::lock_guard<std::mutex> g(s_ids_mutex);
+    if (s_ids.key == key) {
+        build = s_ids.build;
+        disc = s_ids.disc;
+        return s_ids.state == 2;
+    }
+    if (s_ids.state == 1 || !fe.exists) return false; // one at a time; no game: nothing to ask
+    s_ids = OnlineIds();
+    s_ids.state = 1;
+    s_ids.key = key;
+    const std::wstring dir = s_dir, file = s_dir + L"online_ids.tmp";
+    std::thread([exe, dir, file, key] {
+        std::string path;
+        plat::to_ini_path(file, path);
+        const int code = plat::run_wait(exe, dir, {"--online-ids", path});
+        unsigned long long b = 0, d = 0;
+        bool ok = false;
+        if (FILE* f = code == 0 ? plat::open_file(file, "rb") : nullptr) {
+            ok = fscanf(f, "%llx %llx", &b, &d) == 2;
+            fclose(f);
+        }
+        std::remove(path.c_str());
+        {
+            std::lock_guard<std::mutex> g2(s_ids_mutex);
+            if (s_ids.key == key) {
+                s_ids.state = ok ? 2 : 3;
+                s_ids.build = b;
+                s_ids.disc = d;
+            }
+        }
+        plat::post(MSG_ONLINE, 0);
+    }).detach();
+    return false;
+}
+
+// the list runs while the page is up and the game is not
+static void online_tick() {
+    const bool want = s_page == 3 && !s_game && s_disc.state == 1;
+    plat::text_input(s_page == 3 && !s_game);
+    uint64_t build = 0, disc = 0;
+    if (want && !s_list_on && online_ids(build, disc)) {
+        online_list_start(g_settings.match_server, build, disc, online_changed);
+        s_list_on = true;
+    } else if (!want && s_list_on) {
+        online_list_stop();
+        s_list_on = false;
+    }
+}
+
+// the waiting room of the game started in the background: the game sends its state (launcher_link.cpp), the page
+// draws it and sends START and LEAVE back; the launcher hides once the match begins and shows when the game ends
+static bool s_room;
+static RoomView s_rv;
+static std::string s_pick_sent;  // the "battle ..." line the game has, as far as the launcher knows
+
+static void room_ended() {
+    if (!s_room) return;
+    s_pick_sent.clear(); // a new room's game hears the choice again (the choice itself stays)
+    s_room = false;
+    s_rv = RoomView();
+    room_link_close();
+    plat::kill_timer(TIMER_ROOM);
+}
+
+static void room_tick() {
+    if (!s_room || !room_link_poll(s_rv)) return;
+    if (s_rv.playing) plat::hide_window(); // the match's window is up
+    plat::redraw();
+}
+
+static void online_go(std::vector<std::string> args) {
+    args.push_back("--exit-after-session");
+    s_list_on = false; // start() stops it; the page asks again when the launcher shows
+    const int port = room_link_open();
+    if (!port) { start(args); return; } // no local link: the game shows its own waiting room
+    args.push_back("--background");
+    args.push_back("--control");
+    args.push_back(std::to_string(port));
+    s_room = true;
+    s_rv = RoomView();
+    start(args, false);
+    if (!s_game) { room_ended(); return; }
+    plat::set_timer(TIMER_ROOM, 100);
+}
+
+// The battle the host picks here (BATTLE SELECT's rows: the game's START brings it to every player). The battle types
+// in BATTLE SELECT's order and the battle type their maps' records hold; a map fits a type with a record of it for at
+// least the room's players (exactly that many for the Bomb Ball maps, as the game's own map choice does). The maps'
+// names are pictures in the game: these are their titles; one the game has but this table not reads "Map N".
+static const wchar_t* const kBattleTypes[] = {L"Death Match", L"Bomb Ball", L"Domination", L"Capture"};
+static const int kRecordType[] = {1, 4, 3, 2};
+static const struct { int map; const wchar_t* name; } kMapNames[] = {
+    {0, L"Battle Hill"}, {6, L"Quarrelsome Quarry"}, {8, L"Sphinx Jinx"}, {11, L"Flock Rocking Bleats"},
+    {17, L"Ice Scream"}, {21, L"Chocks Wahay!"}, {25, L"Temple Tantrum"}, {31, L"Space City"},
+    {34, L"Footie Loose"}, {42, L"Flog Raw"}, {43, L"Slippery Pop Shot"}, {44, L"Moon Goes Boom"},
+    {35, L"Virtual Brutality"}, {36, L"A Nile-ation"}, {37, L"Chinese Burn"}, {45, L"That's Rubbish"},
+    {38, L"The Running Lamb"}, {39, L"Radjy Goo Goo Choppa"}, {40, L"Hot Doggie"}, {41, L"Pork Scratchin'"},
+    {46, L"Four Fords"}, {47, L"The 48th map"}};
+struct BattlePick { int type = 0, map = 0, limit = 1, toys = 0; };
+static BattlePick s_pick;
+static unsigned long long s_pick_at;
+
+static std::wstring map_name(int m) {
+    for (const auto& n : kMapNames) if (n.map == m) return n.name;
+    return L"Map " + std::to_wstring(m + 1);
+}
+static bool map_fits(const BattleCatalog& c, int m, int type, int players) {
+    if (m < 0 || m >= (int)c.maps.size()) return false;
+    const bool exact = m == 34 || m == 42 || m == 43 || m == 44;
+    for (const auto& r : c.maps[m])
+        if (r.first == kRecordType[type] && (exact ? r.second == players : r.second >= players)) return true;
+    return false;
+}
+// the host's battle to its game, again every 2 s (the game may have missed one): it goes with START
+static void pick_send(const BattleCatalog& c, int players) {
+    if (!c.have) return;
+    if (!map_fits(c, s_pick.map, s_pick.type, players)) // the room grew or the type changed: the first map that fits
+        for (int m = 0; m < (int)c.maps.size(); m++)
+            if (map_fits(c, m, s_pick.type, players)) { s_pick.map = m; break; }
+    const bool ok = map_fits(c, s_pick.map, s_pick.type, players);
+    char line[64];
+    if (ok) snprintf(line, sizeof line, "battle %d %d %d %d", s_pick.type, s_pick.map, s_pick.limit, s_pick.toys);
+    else snprintf(line, sizeof line, "battle off"); // no map of that type for this many: the players pick in the game
+    if (s_pick_sent != line || plat::ticks_ms() - s_pick_at > 2000) {
+        room_link_send(line);
+        s_pick_sent = line;
+        s_pick_at = plat::ticks_ms();
+    }
+}
+
+static void page_battle(Rc r, const RoomView& v) {
+    using namespace ui;
+    text(L"BATTLE", {r.x, r.y, 200, 18}, F_LABEL_SMALL, col::tertiary);
+    const BattleCatalog& c = room_battles();
+    if (!v.host) {
+        text(L"The host picks the battle. The game opens straight in it once the host starts.", {r.x, r.y + 26, r.w, 40},
+             F_BODY_SMALL, col::on_surface_variant);
+        return;
+    }
+    if (!c.have) {
+        text(L"Reading the game's battles...", {r.x, r.y + 26, r.w, 20}, F_BODY_SMALL, col::on_surface_variant);
+        return;
+    }
+    const int players = std::max(2, v.count);
+    const float gap = 12, w = (r.w - 3 * gap) / 4;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1;
+    const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
+    label(0, L"Type");
+    label(1, L"Map");
+    label(2, L"Limit");
+    label(3, L"Toys");
+    std::vector<std::wstring> types(std::begin(kBattleTypes), std::end(kBattleTypes));
+    if (dropdown(ID_BT_TYPE, {r.x, r.y + 42, w, 40}, types, s_pick.type, live)) s_pick.map = -1;
+    std::vector<int> maps;
+    for (int m = 0; m < (int)c.maps.size(); m++) if (map_fits(c, m, s_pick.type, players)) maps.push_back(m);
+    if (maps.empty()) {
+        text(L"No map for this many players", {r.x + w + gap, r.y + 42, w, 40}, F_BODY_SMALL, col::error);
+    } else {
+        if (std::find(maps.begin(), maps.end(), s_pick.map) == maps.end()) s_pick.map = maps[0];
+        std::vector<std::wstring> names;
+        int at = 0;
+        for (size_t i = 0; i < maps.size(); i++) { names.push_back(map_name(maps[i])); if (maps[i] == s_pick.map) at = (int)i; }
+        if (dropdown(ID_BT_MAP, {r.x + (w + gap), r.y + 42, w, 40}, names, at, live)) s_pick.map = maps[at];
+    }
+    std::vector<std::wstring> limits, toys;
+    for (const std::string& s : c.limits) limits.push_back(plat::from_utf8(s));
+    for (const std::string& s : c.toys) toys.push_back(plat::from_utf8(s));
+    dropdown(ID_BT_LIMIT, {r.x + 2 * (w + gap), r.y + 42, w, 40}, limits, s_pick.limit, live);
+    dropdown(ID_BT_TOYS, {r.x + 3 * (w + gap), r.y + 42, w, 40}, toys, s_pick.toys, live);
+    pick_send(c, players);
+}
+
+static void page_room() {
+    using namespace ui;
+    const float cx = content_x(), cw = content_w();
+    const RoomView& v = s_rv;
+    Rc rc = {cx, 132, cw, H - kFooterH - 132 - 16};
+    fill(rc, col::surface_container, 16);
+    const std::wstring kind = v.quick ? L"QUICK MATCH" : v.host ? L"YOUR ROOM" : L"WAITING ROOM";
+    text(kind, {rc.x + 24, rc.y + 20, 300, 18}, F_LABEL_SMALL, col::tertiary);
+    std::wstring code = v.code.empty() ? L"" : plat::from_utf8(v.code);
+    text(code.empty() ? L"No code yet" : L"Room " + code, {rc.x + 24, rc.y + 42, rc.w - 48, 44}, F_HEADLINE, col::on_surface);
+    std::wstring status;
+    switch (v.stage) {
+    case 1: status = v.quick ? L"Looking for a room..." : L"Asking the server for a room..."; break;
+    case 2: status = L"Connecting to the host..."; break;
+    case 3: status = L"Getting the host's memory cards: " + std::to_wstring(v.percent) + L"%"; break;
+    case 4: status = v.host ? (v.can_start ? L"Everyone's ready. Start when you like."
+                                           : L"Waiting for players. Send them the code, or they'll find the room in the list.")
+                            : L"Waiting for the host to start."; break;
+    case 5: status = L"Starting: the game shows in a moment."; break;
+    case 6: status = L"Leaving..."; break;
+    case 7: status = v.error.empty() ? std::wstring(L"The room is gone.") : plat::from_utf8(v.error); break;
+    default: status = !v.heard ? L"Starting the game in the background..." : v.playing ? L"Match in progress." : L"Starting the match..."; break;
+    }
+    text(status, {rc.x + 24, rc.y + 90, rc.w - 48, 22}, F_BODY, v.stage == 7 ? col::error : col::on_surface_variant);
+
+    // the players: a seat each, the room's size
+    static const u32 kTeam[] = {col::primary, col::tertiary, 0xFFFFB4AB, col::success, 0xFFE0B0FF, 0xFFFFCC80};
+    const int seats = std::clamp(v.slots, 2, 6);
+    const float sw = (rc.w - 48 - (seats - 1) * 10) / seats;
+    for (int k = 0; k < seats; k++) {
+        Rc s = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 96};
+        const int st = v.slot[k];
+        fill(s, st ? col::surface_high : col::surface_low, 12);
+        if (st) fill({s.x, s.y, 6, s.h}, kTeam[k], 3);
+        const std::wstring who = st && !v.name[k].empty() ? plat::from_utf8(v.name[k]) : L"P" + std::to_wstring(k + 1);
+        text(who + (k == v.me && st ? L"  (you)" : L""), {s.x + 16, s.y + 12, s.w - 24, 20}, F_LABEL,
+             st ? col::on_surface : col::on_surface_variant);
+        static const wchar_t* const kState[] = {L"Empty", L"Joining...", L"In", L"Ready"};
+        text(k == 0 && st ? L"Host" : kState[std::clamp(st, 0, 3)], {s.x + 16, s.y + 38, s.w - 24, 20}, F_BODY_SMALL,
+             st == 3 || (k == 0 && st) ? col::success : col::on_surface_variant);
+        if (st && k != v.me && v.ping[k] >= 0)
+            text(std::to_wstring(v.ping[k]) + L" ms", {s.x + 16, s.y + 62, s.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
+    }
+
+    page_battle({rc.x + 24, rc.y + 244, rc.w - 48, 90}, v);
+
+    // quick chat, START (the host), LEAVE
+    const float by = rc.y + 346;
+    static const wchar_t* const kEmote[] = {L"GG", L"Wait", L"Go!", L"Thanks"};
+    float ex = rc.x + 24;
+    for (int i = 0; i < 4; i++) {
+        const float w = text_width(kEmote[i], F_LABEL) + 36;
+        if (button_tonal(ID_ONL_EMOTE + i, {ex, by, w, 40}, kEmote[i], 0, v.stage == 4 || v.stage == 3)) {
+            const std::string c = "emote " + std::to_string(i + 1);
+            room_link_send(c.c_str());
+        }
+        ex += w + 8;
+    }
+    const float lw = 110;
+    if (button_outlined(ID_ONL_LEAVE, {rc.r() - 24 - lw, by, lw, 40}, v.stage == 7 ? L"Back" : L"Leave", 0, v.stage != 6))
+        room_link_send("leave");
+    if (v.host && button_filled(ID_ONL_START, {rc.r() - 24 - lw - 12 - 140, by, 140, 40}, L"Start match", ic::play, v.can_start && v.stage == 4)) {
+        if (!s_pick_sent.empty()) room_link_send(s_pick_sent.c_str()); // the battle first: it goes with START
+        room_link_send("start");
+    }
+    text(L"The game window opens when the match starts, and this page comes back when it ends.",
+         {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
+}
+
+void app_char(wchar_t c) {
+    if (s_page != 3 || s_game) return;
+    if (s_name_on) { // the nickname: printable ASCII, saved as it is typed
+        if (c == L'\b') { if (!s_name.empty()) s_name.pop_back(); }
+        else if (c >= L' ' && c <= L'~' && (int)s_name.size() < NICKNAME_MAX && !(c == L' ' && s_name.empty())) s_name += (char)c;
+        g_settings.nickname = settings_nickname(s_name);
+        save();
+        plat::redraw();
+        return;
+    }
+    if (c == L'\b') { if (!s_code.empty()) s_code.pop_back(); }
+    else {
+        const char u = (char)towupper(c);
+        static const char kAlphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // tbm::CODE_ALPHABET
+        if (u && strchr(kAlphabet, u) && s_code.size() < 5) s_code += u;
+    }
+    plat::redraw();
+}
+
+static void page_online() {
+    using namespace ui;
+    if (s_room) { // the waiting room of the game started from here
+        plat::text_input(false);
+        page_header(L"Online", L"Up to six players over the internet.");
+        page_room();
+        return;
+    }
+    online_tick();
+    const float cx = content_x(), cw = content_w();
+    const bool server = !g_settings.match_server.empty();
+    const bool ready = s_disc.state == 1 && !s_game;
+    page_header(L"Online", L"Up to six players over the internet. The game opens in the room's waiting room and "
+                           L"comes back here when you leave.");
+
+    // ways in: Quick Match and a new room on the first line, a friend's code on the second
+    Rc mc = {cx, 132, cw, 148};
+    fill(mc, col::surface_container, 16);
+    text(L"START OR JOIN", {mc.x + 20, mc.y + 16, 300, 18}, F_LABEL_SMALL, col::tertiary);
+    float bx = mc.x + 20;
+    const auto btn = [&](int id, const std::wstring& label, bool filled) {
+        const float w = text_width(label, F_LABEL) + 48;
+        const bool hit = filled ? button_filled(id, {bx, mc.y + 42, w, 40}, label, 0, ready && server)
+                                : button_tonal(id, {bx, mc.y + 42, w, 40}, label, 0, ready && server);
+        bx += w + 10;
+        return hit;
+    };
+    if (btn(ID_ONL_QUICK, L"Quick Match", true)) online_go({"--quick"});
+    if (btn(ID_ONL_PUBLIC, L"New public room", false)) online_go({"--listed"});
+    if (btn(ID_ONL_PRIVATE, L"New private room", false)) online_go({"--room"});
+    // the code: five boxes, typed on the keyboard
+    const float ky = mc.y + 94, lw = text_width(L"Got a code? Type it:", F_BODY) + 16;
+    text(L"Got a code? Type it:", {mc.x + 20, ky, lw, 40}, F_BODY, col::on_surface_variant);
+    const float kx = mc.x + 20 + lw;
+    if (clicked(ID_ONL_CODE, {kx, ky, 5 * 36, 40})) s_name_on = false;
+    for (int i = 0; i < 5; i++) {
+        Rc b = {kx + i * 36, ky, 32, 40};
+        const bool cur = (int)s_code.size() == i;
+        fill(b, col::surface_highest, 8);
+        if (cur && ready && !s_name_on) stroke(b, col::primary, 8, 2);
+        if (i < (int)s_code.size()) text(std::wstring(1, (wchar_t)s_code[i]), b, F_TITLE, col::on_surface, A_CENTER);
+    }
+    if (button_filled(ID_ONL_JOIN, {kx + 5 * 36 + 10, ky, 96, 40}, L"Join", 0, ready && server && s_code.size() == 5))
+        online_go({"--code", s_code});
+    // the nickname the other players see (the game's player list, the waiting room): click, then type
+    if (!s_name_read) { s_name = g_settings.nickname; s_name_read = true; }
+    const Rc nb = {mc.r() - 20 - 200, ky, 200, 40};
+    if (clicked(ID_ONL_NAME, nb)) s_name_on = true;
+    fill(nb, col::surface_highest, 8);
+    if (s_name_on && !s_game) stroke(nb, col::primary, 8, 2);
+    const bool typed = !s_name.empty() || s_name_on;
+    text(typed ? plat::from_utf8(s_name) + (s_name_on ? L"|" : L"") : L"Your name", {nb.x + 14, nb.y, nb.w - 28, nb.h},
+         F_BODY, typed ? col::on_surface : col::on_surface_variant);
+
+    // the server's listed rooms
+    Rc lc = {cx, 292, cw, H - kFooterH - 292 - 16};
+    fill(lc, col::surface_container, 16);
+    text(L"OPEN ROOMS", {lc.x + 20, lc.y + 16, 300, 18}, F_LABEL_SMALL, col::tertiary);
+    const OnlineList L = online_list();
+    std::wstring status;
+    int ids_state;
+    {
+        std::lock_guard<std::mutex> g(s_ids_mutex);
+        ids_state = s_ids.state;
+    }
+    if (!server) status = L"No matchmaking server: set match_server in teambuddies.ini.";
+    else if (s_game) status = L"The game is running.";
+    else if (s_disc.state != 1) status = L"Choose your Team Buddies disc first, down in the corner.";
+    else if (!exists(s_dir + game_name())) status = L"This folder has no game for this disc (" + game_name() + L").";
+    else if (ids_state == 3) status = L"The game couldn't be asked which rooms fit it.";
+    else if (L.state == ONL_OFF || L.state == ONL_ASKING) status = L"Asking the server...";
+    else if (L.state == ONL_NO_SERVER) status = L"The matchmaking server wasn't found. Are you online?";
+    else if (L.state == ONL_NO_ANSWER) status = L"The matchmaking server isn't answering. Try again in a while.";
+    else if (L.rooms.empty()) status = L"No open rooms right now. Make one, and others can find it here.";
+    else status = std::to_wstring(L.total) + (L.total == 1 ? L" open room" : L" open rooms") +
+                  L" for your disc. Join one:";
+    text(status, {lc.x + 20, lc.y + 38, lc.w - 40, 20}, F_BODY_SMALL, col::on_surface_variant);
+    if (L.state == ONL_OK) {
+        const float rh = 44, top = lc.y + 66;
+        const int cols = 2, fit = std::max(0, (int)((lc.b() - 12 - top) / rh)) * cols;
+        const float colw = (lc.w - 40 - 12) / cols;
+        for (int k = 0; k < (int)L.rooms.size() && k < fit && k < 12; k++) {
+            const OnlineRoom& r = L.rooms[k];
+            Rc row = {lc.x + 20 + (k % cols) * (colw + 12), top + (k / cols) * rh, colw, rh - 6};
+            fill(row, col::surface_high, 10);
+            text(plat::from_utf8(r.code), {row.x + 14, row.y, 90, row.h}, F_TITLE, col::on_surface);
+            text(std::to_wstring(r.players) + L" of 6 players", {row.x + 100, row.y, 140, row.h}, F_BODY_SMALL,
+                 col::on_surface_variant);
+            if (button_tonal(ID_ONL_ROOM + k, {row.r() - 80, row.y + 4, 72, row.h - 8}, L"Join", 0, ready))
+                online_go({"--code", r.code});
+        }
+    }
 }
 
 static void page_notes() {
@@ -1561,6 +2016,7 @@ static void draw() {
     nav();
     if (s_page == 0) page_play();
     else if (s_page == 1) page_settings();
+    else if (s_page == 3) page_online();
     else page_notes();
     footer();
     update_dialog();
@@ -1579,11 +2035,28 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
     ui::H = kWinH;
     struct S { int page, tab; const wchar_t* name; } list[] = {
         {0, 0, L"play"}, {1, 0, L"settings_graphics"}, {1, 1, L"settings_display"}, {1, 2, L"settings_game"}, {1, 3, L"settings_controls"}, {1, 4, L"settings_buttons"},
-        {2, 0, L"patch_notes"}};
+        {2, 0, L"patch_notes"}, {3, 0, L"online"}};
     for (auto& s : list) {
         s_page = s.page;
         s_tab = s.tab;
         ui::snapshot(dir + L"launcher_" + s.name + L".png", draw, 2);
+    }
+    { // the ONLINE page's waiting room, as a game in the background would send it
+        s_page = 3;
+        s_room = true;
+        s_rv = RoomView();
+        s_rv.heard = true;
+        s_rv.stage = 4;
+        s_rv.host = true;
+        s_rv.can_start = true;
+        s_rv.code = "XNBH7";
+        s_rv.count = 3;
+        s_rv.slots = 6;
+        s_rv.slot[0] = 3; s_rv.slot[1] = 3; s_rv.slot[2] = 1;
+        s_rv.ping[1] = 34; s_rv.ping[2] = 81;
+        ui::snapshot(dir + L"launcher_online_room.png", draw, 2);
+        s_room = false;
+        s_rv = RoomView();
     }
     s_notes_scroll = 400; // the patch notes further down (snapshots step a whole second, so the scroll is there)
     ui::snapshot(dir + L"launcher_patch_notes_scrolled.png", draw, 2);
@@ -1794,6 +2267,7 @@ void app_timer(int id) {
     if (id == TIMER_DLG_PAD) { dlg_test(); dlg_pads(); return; } // draws only on a press
     if (id == TIMER_POLL) { check_pads(); check_saves(); cleanup_tick(); }
     if (id == TIMER_SNACK) plat::kill_timer(TIMER_SNACK); // the snackbar's time is up: draw it away
+    if (id == TIMER_ROOM) { room_tick(); return; }
     plat::redraw();
 }
 
@@ -1801,6 +2275,7 @@ void app_message(int msg, int arg) {
     if (msg == MSG_GAME_EXITED) game_exited(arg);
     else if (msg == MSG_UPDATE_CHECKED) update_checked(arg);
     else if (msg == MSG_UPDATE_INSTALLED) update_installed(arg != 0);
+    else if (msg == MSG_ONLINE) plat::redraw();
 }
 
 void app_activated() {
@@ -1811,6 +2286,10 @@ void app_activated() {
 
 void app_key_enter() {
     if (s_dlg) { app_key_nav(NK_CHOOSE); return; } // the update pop-up's focused button
+    if (s_page == 3) { // the ONLINE page: Enter joins the room whose code is typed
+        if (!s_room && s_code.size() == 5 && s_disc.state == 1 && !g_settings.match_server.empty()) online_go({"--code", s_code});
+        return;
+    }
     if (!ui::popup_open() && (s_disc.state == 1 || s_disc.state == 2)) play(); // play() refuses during an update
 }
 

@@ -11,9 +11,12 @@
 // icon pixels, with a 1-pixel outline and a hard shadow like the icons'. Everything is drawn at a whole number of
 // window pixels per icon pixel, so nothing is filtered. Presentation only: nothing emulated reads any of this.
 #include "psx.h"
+#include "region.h"
 #include "platform_common.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -226,18 +229,20 @@ static int text_w(const std::string& s) {
     for (char c : s) if (const VolterGlyph* g = glyph(c)) w += g->w;
     return w;
 }
-// the text's mask, 2 pixels of room on every side for the outline and the shadow (font pixels)
-static void text_mask(const std::string& s, std::vector<u8>& m, int& w, int& h) {
+// the text's mask, 2 pixels of room on every side for the outline and the shadow (font pixels): the digits' 7 rows
+// (from the capitals' top to the baseline), or with full all of Volter's rows (accents above, descenders below)
+static void text_mask(const std::string& s, std::vector<u8>& m, int& w, int& h, bool full = false) {
+    const int r0 = full ? 0 : VOLTER_TOP - 6, rows = full ? VOLTER_ROWS : 7;
     w = text_w(s) + 4;
-    h = 7 + 4;
+    h = rows + 4;
     m.assign((size_t)w * h, 0);
     int x = 2;
     for (char c : s) {
         const VolterGlyph* g = glyph(c);
         if (!g) continue;
-        for (int r = 0; r < 7; r++) // the digits' rows: from the capitals' top to the baseline
+        for (int r = 0; r < rows; r++)
             for (int i = 0; i < g->w; i++)
-                if (g->rows[VOLTER_TOP - 6 + r] >> i & 1) m[(size_t)(r + 2) * w + x + i] = 1;
+                if (g->rows[r0 + r] >> i & 1) m[(size_t)(r + 2) * w + x + i] = 1;
         x += g->w;
     }
 }
@@ -258,11 +263,16 @@ struct Canvas {
         for (int y = 0; y < sh * k; y++)
             for (int x = 0; x < sw * k; x++) blend(x0 + x, y0 + y, src[(y / k) * sw + x / k]);
     }
-    // white digits, a 1-pixel dark outline, a hard shadow one pixel down-right (font pixels of k window pixels)
-    void text(const std::string& s, int x0, int y0, int k) {
+    void fill(int x0, int y0, int fw, int fh, u32 c) {
+        for (int y = y0; y < y0 + fh; y++)
+            for (int x = x0; x < x0 + fw; x++) blend(x, y, c);
+    }
+    // text (white unless told), a 1-pixel dark outline, a hard shadow one pixel down-right (font pixels of k window
+    // pixels); full: all of Volter's rows (names), else the digits'
+    void text(const std::string& s, int x0, int y0, int k, u32 colour = 0xFFFFFF, bool full = false) {
         std::vector<u8> m;
         int w, h;
-        text_mask(s, m, w, h);
+        text_mask(s, m, w, h, full);
         auto M = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && m[(size_t)y * w + x]; };
         std::vector<u32> img((size_t)w * h, 0);
         for (int y = 0; y < h; y++)
@@ -272,15 +282,15 @@ struct Canvas {
                     for (int dx = -1; dx <= 1; dx++) { ol |= M(x + dx, y + dy); sh |= M(x - 1 + dx, y - 1 + dy); }
                 u32 c = sh ? premul(0, 0, 0, 102) : 0;
                 if (ol) c = opaque(0x14141A);
-                if (M(x, y)) c = opaque(0xFFFFFF);
+                if (M(x, y)) c = opaque(colour);
                 img[(size_t)y * w + x] = c;
             }
         image(img.data(), w, h, x0, y0, k);
     }
 };
 
-static Canvas s_left, s_top;
-static FpsOverlay s_ov[2];
+static Canvas s_left, s_top, s_panel;
+static FpsOverlay s_ov[3];
 
 // the icon pixel's size in window pixels for a picture vh lines tall: about the game's own HUD at hud_scale
 static int unit(double vh) { return std::max(1, (int)std::lround(vh * std::clamp(g_settings.hud_scale, 50, 100) / 100.0 / 340)); }
@@ -296,8 +306,228 @@ bool hud_modern_margin(int area_w, int area_h, float& mx, float& my) {
     return true;
 }
 
+// ---------------------------------------------------------------- online: the player list
+// Bottom right, in the battle, drawn like the rest of the HUD (pixel art with the game's thick outline, on a backdrop
+// that darkens the picture like the radar's): a row
+// a player, from the top in player order: a pod in its team's colour, its nickname (this machine's own in yellow),
+// a heart with the health of the buddy it steers, a pod with how many of its team's buddies are in the battle, and its
+// ping (green, yellow, red as it grows; orange while this machine waits for its input; "OUT" once it left). Names and
+// numbers in Volter at half the HUD numbers' size, icons 16 x 16 at the HUD icons' pixel. Every machine runs the whole
+// match, so the teams and the units are in its own RAM: the view's player (links, +8) steers a unit (+0) whose
+// health is u16 +176 and whose team is +792; a team has its colour at +0 and its buddies in the battle at +84. It takes
+// the place of the ping chip (fps_counter.cpp). TB_HUD_PLAYERS (tests, offline): "Mattia*:34,Luca:118:8:60:3,
+// Ada!:0:2:0:0" (name, * this machine, ! out; ping under 0 not known; team colour, health, buddies, else the match's
+// player in that place) stands in.
+static std::string s_panel_key;
+static bool s_panel_on;
+
+bool hud_modern_panel() { return s_panel_on; }
+
+namespace {
+struct Row {
+    std::string name, ping;
+    u32 ping_rgb = 0xFFFFFF;
+    bool me = false, out = false, known = false;
+    int colour = -1, health = -1, buddies = -1;
+};
+
+inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80200000u; }
+u32 links() { return g_six ? 0x8000B000u : ra(0x800BB37Cu); } // per view 12 bytes: view, camera, player (online_view.cpp)
+
+// the team colours (team +0: 0 blue, 1 brown, 2 green, 3 grey, 4 orange, 5 pink, 6 purple, 7 red, 8 yellow), as the
+// buddies wear them (the shades of the teams' palettes the game loads for a battle: dark, base, light)
+struct TeamShades { u32 dark, base, light; };
+TeamShades team_shades(int c) {
+    static const TeamShades k[9] = {
+        {0x0060D8, 0x0078F8, 0x70B0F0}, {0x804828, 0xB86840, 0xF88850}, {0x709040, 0x98C058, 0xC0F870},
+        {0x505060, 0x707080, 0xB0B0C0}, {0xC86008, 0xF87810, 0xF8A858}, {0xC04040, 0xF85858, 0xF8A8A0},
+        {0x8800A8, 0xB000E0, 0xD870F8}, {0x880000, 0xB80000, 0xF85048}, {0xD0B800, 0xE8F800, 0xF8F8A8}};
+    return c >= 0 && c < 9 ? k[c] : TeamShades{0x606068, 0x9A9AA6, 0xC8C8D0};
+}
+} // namespace
+
+// a nickname as the font's Latin-1 letters (the launcher writes UTF-8: two-byte letters up to U+00FF become one byte)
+static std::string latin1(const char* s) {
+    std::string r;
+    for (const u8* p = (const u8*)s; *p; p++) {
+        if ((p[0] == 0xC2 || p[0] == 0xC3) && (p[1] & 0xC0) == 0x80) { r += (char)(((p[0] & 3) << 6) | (p[1] & 0x3F)); p++; }
+        else if (*p < 0x80) r += (char)*p;
+    }
+    return r;
+}
+
+static void ping_text(const NetPlayer& q, std::string& t, u32& c) {
+    if (q.out) { t = "OUT"; c = 0x9A9AA6; return; }
+    if (q.ms < 0) { t = "--"; c = 0xB8B8C4; return; }
+    t = std::to_string(std::min(q.ms, 999)) + "MS";
+    c = q.stall ? 0xFF9628 : q.ms < 80 ? 0x7CF06A : q.ms < 150 ? 0xFFD84A : 0xFF5A4A;
+}
+
+// player k's team and buddy, from the match in RAM
+static void read_team(int k, Row& r) {
+    static u32 last_team[6];
+    const u32 pl = mem_read32(links() + 12 * k + 8), u = in_ram(pl) ? mem_read32(pl) : 0;
+    u32 team = in_ram(u) ? mem_read32(u + 792) : 0;
+    if (in_ram(team)) last_team[k] = team;
+    else team = last_team[k]; // between two buddies: the team it had
+    if (!in_ram(team)) return;
+    r.known = true;
+    r.colour = (int)(mem_read32(team) & 15);
+    r.buddies = (int)mem_read32(team + 84);
+    r.health = in_ram(u) ? std::max(0, (int)(s16)mem_read16(u + 176)) : 0;
+}
+
+static std::vector<Row> rows_now() {
+    std::vector<Row> rows;
+    NetPlayers np = netplay_players();
+    const char* test = getenv("TB_HUD_PLAYERS");
+    if (test) np = NetPlayers();
+    for (int k = 0; k < np.count && k < 6; k++) {
+        const NetPlayer& q = np.p[k];
+        Row r;
+        r.name = latin1(q.name);
+        r.me = q.me;
+        r.out = q.out;
+        ping_text(q, r.ping, r.ping_rgb);
+        read_team(k, r);
+        rows.push_back(r);
+    }
+    if (test)
+        for (const char* p = test; *p && rows.size() < 6;) {
+            const char* end = strchr(p, ',');
+            const std::string item = end ? std::string(p, end - p) : std::string(p);
+            std::vector<std::string> f;
+            for (size_t a = 0, b; a <= item.size(); a = b + 1) { b = item.find(':', a); if (b == std::string::npos) b = item.size(); f.push_back(item.substr(a, b - a)); }
+            Row r;
+            std::string name = latin1(f[0].c_str());
+            if (!name.empty() && name.back() == '!') { r.out = true; name.pop_back(); }
+            if (!name.empty() && name.back() == '*') { r.me = true; name.pop_back(); }
+            r.name = name;
+            NetPlayer q;
+            q.out = r.out;
+            q.ms = f.size() > 1 ? atoi(f[1].c_str()) : -1;
+            ping_text(q, r.ping, r.ping_rgb);
+            if (f.size() > 4) { r.known = true; r.colour = atoi(f[2].c_str()); r.health = atoi(f[3].c_str()); r.buddies = atoi(f[4].c_str()); }
+            else read_team((int)rows.size(), r); // the match's own player in that place
+            rows.push_back(r);
+            if (!end) break;
+            p = end + 1;
+        }
+    return rows;
+}
+
+// 16 x 16 pixel art like art()'s: a pod (the HUD's buddy capsule) in a colour, and a small heart
+static void paint16(const std::vector<int>& reg, const std::vector<Part>& parts, u32* out) {
+    auto R = [&](int x, int y) { return x < 0 || y < 0 || x >= 16 || y >= 16 ? 0 : reg[y * 16 + x]; };
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            const int r = R(x, y);
+            u32& o = out[y * 16 + x];
+            if (!r) { o = R(x - 1, y - 1) ? premul(0, 0, 0, 102) : 0; continue; }
+            const bool edge = !R(x - 1, y) || !R(x + 1, y) || !R(x, y - 1) || !R(x, y + 1);
+            if (edge) { o = opaque(OUTLINE); continue; }
+            const Part& p = parts[r - 1];
+            u32 c = p.base;
+            if (R(x + 1, y) != r || R(x, y + 1) != r || R(x + 2, y) != r) c = p.dark;
+            if (R(x - 1, y) != r || R(x, y - 1) != r) c = p.light;
+            o = opaque(c);
+        }
+}
+static void pod16(const TeamShades& t, u32* out) {
+    std::vector<int> reg(256);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            const double cx = x + 0.5 - 7.5, cy = y + 0.5 - 7.5; // a capsule: 9 wide, 14 tall, round ends
+            const double ey = std::max(0.0, std::fabs(cy) - 2.5);
+            reg[y * 16 + x] = cx * cx / (4.6 * 4.6) + ey * ey / (4.6 * 4.6) <= 1 ? 1 : 0;
+        }
+    paint16(reg, {{t.base, t.light, t.dark}}, out);
+    out[4 * 16 + 5] = out[5 * 16 + 5] = out[6 * 16 + 5] = opaque(0xFFF4E8); // a shine
+}
+static const u32* heart16() {
+    static u32 px[256];
+    static bool made = false;
+    if (!made) {
+        made = true;
+        std::vector<int> reg(256);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                const double fx = (x + 0.5 - 7.5) / 5.4, fy = -(y + 0.5 - 7.0) / 5.4, a = fx * fx + fy * fy - 1;
+                reg[y * 16 + x] = a * a * a - fx * fx * fy * fy * fy <= 0 ? 1 : 0;
+            }
+        paint16(reg, {{0xE8401C, 0xFF7A4A, 0xA8240C}}, px);
+        px[5 * 16 + 4] = px[4 * 16 + 5] = opaque(0xFFF4E8);
+    }
+    return px;
+}
+static void grey(u32* px, int n) { // an out player's icons
+    for (int i = 0; i < n; i++) {
+        const u32 c = px[i], a = c >> 24;
+        const u32 l = (((c & 255) * 3 + ((c >> 8) & 255) * 6 + ((c >> 16) & 255)) / 10) * 2 / 3;
+        px[i] = a ? (l | l << 8 | l << 16 | a << 24) : 0;
+    }
+}
+
+// the rows' pixels at k window pixels an icon pixel (font pixels too): false = nothing to show
+static bool build_panel(const std::vector<Row>& rows, int k) {
+    std::string key = std::to_string(k);
+    for (const Row& r : rows)
+        key += "|" + r.name + (r.me ? "*" : "") + (r.out ? "!" : "") + r.ping + std::to_string(r.ping_rgb) + ":" +
+               std::to_string(r.colour) + ":" + std::to_string(r.health) + ":" + std::to_string(r.buddies);
+    if (key == s_panel_key) return s_panel.w > 0;
+    s_panel_key = key;
+    if (rows.empty()) { s_panel.w = 0; return false; }
+    const int icon = 16 * k, row = 18 * k, gap = 3 * k, col = 8 * k;
+    int name_w = 0, hp_w = 0, bud_w = 0, ping_w = 0;
+    for (const Row& r : rows) {
+        name_w = std::max(name_w, text_w(r.name));
+        if (r.known) { hp_w = std::max(hp_w, text_w(std::to_string(r.health))); bud_w = std::max(bud_w, text_w(std::to_string(r.buddies))); }
+        ping_w = std::max(ping_w, text_w(r.ping));
+    }
+    // columns: pod, name | heart, health | pod, buddies | ping (text widths in font pixels, + 4 of outline room)
+    const int x_name = icon + gap, x_heart = x_name + name_w * k + col, x_hp = x_heart + icon + k,
+              x_bud = x_hp + (hp_w + 2) * k + col, x_budn = x_bud + icon + k, x_ping = x_budn + (bud_w + 2) * k + col;
+    const bool stats = hp_w > 0;
+    // a backdrop like the radar's: the picture darkened, corners rounded; the rows sit pad in from its edges
+    const int pad = 5 * k, radius = 6 * k;
+    s_panel.w = (stats ? x_ping : x_name + name_w * k + col) + (ping_w + 4) * k + 2 * pad;
+    s_panel.h = (int)rows.size() * row + 2 * k + 2 * pad - 2 * k;
+    s_panel.px.assign((size_t)s_panel.w * s_panel.h, 0);
+    for (int y = 0; y < s_panel.h; y++)
+        for (int x = 0; x < s_panel.w; x++) {
+            const int dx = std::max({0, radius - x, x - (s_panel.w - 1 - radius)}), dy = std::max({0, radius - y, y - (s_panel.h - 1 - radius)});
+            if (dx * dx + dy * dy <= radius * radius) s_panel.px[(size_t)y * s_panel.w + x] = premul(0, 0, 0, 80);
+        }
+    u32 px[256];
+    for (size_t i = 0; i < rows.size(); i++) {
+        const Row& r = rows[i];
+        const int y = pad + (int)i * row, ty = y + icon / 2 - (2 + 7) * k + k / 2; // text: the capitals centred on the icons
+        pod16(team_shades(r.known ? r.colour : -1), px);
+        if (r.out) grey(px, 256);
+        s_panel.image(px, 16, 16, pad, y, k);
+        s_panel.text(r.name, pad + x_name - 2 * k, ty + 2 * k, k, r.out ? 0x9A9AA6 : r.me ? 0xFFD84A : 0xFFFFFF, true);
+        if (stats && r.known) {
+            memcpy(px, heart16(), sizeof px);
+            if (r.out) grey(px, 256);
+            s_panel.image(px, 16, 16, pad + x_heart, y, k);
+            s_panel.text(std::to_string(r.health), pad + x_hp - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
+            pod16(team_shades(r.colour), px);
+            if (r.out) grey(px, 256);
+            s_panel.image(px, 16, 16, pad + x_bud, y, k);
+            s_panel.text(std::to_string(r.buddies), pad + x_budn - 2 * k, ty + 4 * k, k, r.out ? 0x9A9AA6 : 0xFFFFFF);
+        }
+        s_panel.text(r.ping, pad + (stats ? x_ping : x_name + name_w * k + col) - 2 * k, ty + 4 * k, k, r.ping_rgb);
+    }
+    s_ov[2].rgba = s_panel.px.data();
+    s_ov[2].w = s_panel.w;
+    s_ov[2].h = s_panel.h;
+    s_ov[2].version++;
+    return true;
+}
+
 int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
     int n = 0;
+    s_panel_on = false;
     if (!hud_modern_on() || ww <= 0 || wh <= 0) return 0;
     const bool any = s_shown[P_HEALTH].on || s_shown[P_AMMO].on || s_shown[P_TIMER].on;
     if (!any) return 0;
@@ -353,6 +583,17 @@ int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
         s_ov[1].x = px0 + ((int)vw - s_top.w) / 2;
         s_ov[1].y = py0 + margin - f;
         out[n++] = &s_ov[1];
+    }
+    // online, in the battle: the player list, bottom right
+    s_panel_on = false;
+    if (s_shown[P_HEALTH].on || s_shown[P_AMMO].on) {
+        const std::vector<Row> rows = rows_now();
+        if (!rows.empty() && build_panel(rows, k)) {
+            s_ov[2].x = px0 + (int)vw - margin - s_panel.w;
+            s_ov[2].y = py0 + (int)vh - margin - s_panel.h;
+            out[n++] = &s_ov[2];
+            s_panel_on = true;
+        }
     }
     return n;
 }

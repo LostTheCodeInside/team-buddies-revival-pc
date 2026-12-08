@@ -9,8 +9,8 @@
 //   2. The port leaves out the primitives of the other players' views. Which primitives belong to a view is known
 //      from where the game put them: the primitive buffer's write position before and after the view's two build
 //      functions. This never touches emulated memory; the machines differ only in what they draw.
-//   3. The radar stays, without the other players' units and the other teams' bases (online_radar_mark): nobody
-//      sees where the others are, but everyone sees the map, their own base and their own team. With 3 or more
+//   3. The radar stays as the game draws it, every team's units and bases on it (online_radar_mark leaves nothing
+//      out). With 3 or more
 //      players it moves to a corner, is drawn as a circle and turns red while this player's base is under attack
 //      (radar_move). With 3 or more players the rest of the HUD is drawn like the 2-player one too (hud_2p). Also
 //      drawing only.
@@ -54,13 +54,8 @@ u32 s_local;        // view of this machine's player
 u32 s_first;        // lowest primitive of a view in this list: what lies below was built before it, for everyone
 int s_timer_from, s_timer_x; // where the shared match timer sits with 2+ players (y; -1 = where it belongs already)
 
-// The radar. The marks of the other players' units are left out, found like the views: the primitive buffer's write
-// position when the game's mark function starts and when it returns (online_radar_mark), for the calls from the
-// loops over the units (2 players: one circle per view, ENG 80089240; 3 or more: one rectangle for all, ENG
-// 80089C50). The other teams' bases (the computer teams' too) are left out the same way, for the calls from the
-// loops over the bases in the same functions; those pass a copy of the base's position, so the base is found by
-// it (base_team). Everything else on it stays: this player's base, crates, Capture's neutral units, this
-// player's team.
+// The radar shows every mark the game draws on it (online_radar_mark leaves none out: the bases and every team's
+// units stay; 2 players: one circle per view, ENG 80089240; 3 or more: one rectangle for all, ENG 80089C50).
 // The rectangle sits in the middle of the screen, where the views met; online it goes to the top left corner. It is
 // found by its background, then the marks drawn on it after that in the same list move with it.
 struct Box { int x0, y0, x1, y1; };
@@ -585,29 +580,6 @@ void view_menu_hide(u32 lo, u32 hi) {
     if (hi > lo && s_menus < (int)(sizeof s_menu / sizeof s_menu[0])) s_menu[s_menus++] = {lo & 0x1FFFFF, hi & 0x1FFFFF};
 }
 
-// the team of the base at x, z, 0 for none
-static u32 base_team_xz(u32 x, u32 z) {
-    const u32 n = std::min<u32>(rd32(BASE_N), 64);
-    for (u32 i = 0; i < n; i++) {
-        const u32 b = BASES + i * BASE_SIZE;
-        if (rd16(b + 184) == x && rd16(b + 186) == z) return rd32(b + 324);
-    }
-    return 0;
-}
-
-// the team of the base at pos (x, then z 4 bytes on, 16 bits each): a copy on the game's stack, in the
-// scratchpad or in RAM
-static u32 base_team(u32 pos) {
-    const u32 p = pos & 0x1FFFFFFF, o = p & 0x3FE;
-    if ((p & 0xFFFFFC00) == 0x1F800000 && o <= sizeof g_scratch - 6) {
-        u16 x, z;
-        memcpy(&x, g_scratch + o, 2);
-        memcpy(&z, g_scratch + o + 4, 2);
-        return base_team_xz(x, z);
-    }
-    return in_ram(pos) && in_ram(pos + 4) ? base_team_xz(rd16(pos), rd16(pos + 4)) : 0;
-}
-
 // online_menu.cpp, every DrawOTag of the flip before that frame's dialogs: spans of a list that never went out
 // (its DrawOTag skipped) are not carried into the next one
 void view_menu_clear() { s_menus = 0; }
@@ -616,16 +588,10 @@ void view_menu_clear() { s_menus = 0; }
 // pos = the position it marks (a unit's +8 for the unit loops', a copy of x and z for the base loops'). Only reads
 // emulated memory.
 void online_radar_mark(u32 ra, u32 pos) {
+    // every mark stays on the radar: the bases and the other players' units too (s_hide stays empty)
+    (void)ra;
+    (void)pos;
     s_mark_open = false;
-    if (!g_view_filter) return;
-    const bool base = ra == BASE_MARK_2P || ra == BASE_MARK_2P_B || ra == BASE_MARK_3P;
-    if (!base && ((ra != UNIT_MARK_2P && ra != UNIT_MARK_3P) || !in_ram(pos - 8))) return;
-    const u32 t = base ? base_team(pos) : rd32(pos - 8 + 792);
-    if (t < TEAMS || t >= TEAMS + 8 * TEAM_SIZE || (t - TEAMS) % TEAM_SIZE) return;
-    if (t == local_team()) return; // ours
-    if (!base && (t - TEAMS) / TEAM_SIZE >= rd32(PLAYER_TEAMS)) return; // a unit of nobody's
-    s_mark_lo = prim_pos();
-    s_mark_open = true;
 }
 
 // the same functions just before they return: the mark's primitives are left out

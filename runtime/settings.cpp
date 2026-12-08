@@ -15,6 +15,18 @@ static std::string trim(const std::string& s) {
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
+std::string settings_nickname(const std::string& in) {
+    std::string out;
+    for (char c : in) {
+        if (c < ' ' || c > '~') continue;
+        if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+        if ((int)out.size() >= NICKNAME_MAX) break;
+        out += c;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
 static const char* const k_aspect_names[ASPECT_COUNT] = {"4:3", "16:9", "stretch", "wide", "pixels"};
 const char* const k_aa_names[AA_COUNT] = {"off", "fxaa", "msaa2x", "msaa4x", "msaa8x", "ssaa2x", "ssaa4x", "ssaa8x"};
 const char* const k_tex_filter_names[TEX_COUNT] = {"off", "bilinear", "xbr", "ai"};
@@ -122,6 +134,13 @@ void settings_load(const std::string& path) {
     B("vibration", s.vibration);
     B("analog_stick", s.analog_stick);
     B("skip_intro", s.skip_intro);
+    if (kv.count("language")) { // anything else keeps the default
+        const std::string& v = kv["language"];
+        if (v == "english") s.language = 0;
+        else if (v == "italian") s.language = 1;
+        else if (v == "spanish") s.language = 2;
+        else if (v == "ask") s.language = -1;
+    }
     B("fast_loading", s.fast_loading);
     B("check_updates", s.check_updates);
     if (kv.count("update_skip")) s.update_skip = kv["update_skip"];
@@ -132,6 +151,7 @@ void settings_load(const std::string& path) {
     }
     if (kv.count("online_address")) s.online_address = kv["online_address"];
     I("online_port", s.online_port);
+    if (kv.count("nickname")) s.nickname = settings_nickname(kv["nickname"]);
     if (kv.count("match_server")) s.match_server = kv["match_server"];
     I("log_level", s.log_level);
     for (int a = 0; a < BA_COUNT; a++) {
@@ -243,8 +263,10 @@ bool settings_save(const std::string& path) {
         f << "vibration = " << b(s.vibration) << "\n";
         f << "; the controller's left stick steers in any direction (off: like the d-pad, 8 directions)\n";
         f << "analog_stick = " << b(s.analog_stick) << "\n";
-        f << "; skip the logos and intro movies at start\n";
+        f << "; open at the main menu: the logos and intro movies at start are not shown\n";
         f << "skip_intro = " << b(s.skip_intro) << "\n";
+        f << "; the European disc's language: english, italian or spanish (its language screen is not shown), or ask\n";
+        f << "language = " << (s.language == 1 ? "italian" : s.language == 2 ? "spanish" : s.language < 0 ? "ask" : "english") << "\n";
         f << "; loading screens go by as fast as the PC can run the game (it still reads the whole disc file)\n";
         f << "fast_loading = " << b(s.fast_loading) << "\n";
         f << "; the launcher looks for a newer release on GitHub when it opens\n";
@@ -258,6 +280,8 @@ bool settings_save(const std::string& path) {
         f << "; online play (F9): last address joined and the UDP port\n";
         f << "online_address = " << s.online_address << "\n";
         f << "online_port = " << s.online_port << "\n";
+        f << "; online play: the name the other players see (up to 15 letters, digits or signs; empty = Player N)\n";
+        f << "nickname = " << s.nickname << "\n";
         f << "; matchmaking server for Quick Match and room codes (host name or IP, optionally :port)\n";
         f << "match_server = " << s.match_server << "\n";
         f << "log_level = " << s.log_level << "\n\n";
