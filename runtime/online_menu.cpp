@@ -74,11 +74,11 @@ const int ONLINE_X = 432, ONLINE_Y = 56;
 const int SEL_MULTI = 1, SEL_CONTROL = 3, SEL_ONLINE = 4;
 
 // ---------------------------------------------------------------- emulated memory
-u32 r32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
-u16 r16(u32 a) { u16 v; memcpy(&v, g_ram + (a & 0x1FFFFE), 2); return v; }
-u8 r8(u32 a) { return g_ram[a & 0x1FFFFF]; }
-void w32(u32 a, u32 v) { memcpy(g_ram + (a & 0x1FFFFC), &v, 4); }
-void w16(u32 a, u16 v) { memcpy(g_ram + (a & 0x1FFFFE), &v, 2); }
+u32 r32(u32 a) { u32 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~3u)), 4); return v; }
+u16 r16(u32 a) { u16 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~1u)), 2); return v; }
+u8 r8(u32 a) { return g_ram[a & RAM_MASK]; }
+void w32(u32 a, u32 v) { memcpy(g_ram + (a & (RAM_MASK & ~3u)), &v, 4); }
+void w16(u32 a, u16 v) { memcpy(g_ram + (a & (RAM_MASK & ~1u)), &v, 2); }
 bool ram_ptr(u32 a) { return (a >> 24) == 0x80 || (a >> 24) == 0x00; }
 u32 xy(int x, int y) { return (u32)(u16)y << 16 | (u16)x; }
 
@@ -94,14 +94,14 @@ struct Prims {
     bool begin() {
         rec = r32(DRAW_BUF);
         if (!ram_ptr(rec)) return false;
-        const u32 base = r32(PRIM_BASE) & 0x1FFFFF, size = r32(PRIM_SIZE), next = r32(rec) & 0x1FFFFF;
+        const u32 base = r32(PRIM_BASE) & RAM_MASK, size = r32(PRIM_SIZE), next = r32(rec) & RAM_MASK;
         if (size == 0 || size > 0x40000 || next < base) return false;
         end = next < base + size ? base + size : next < base + 2 * size ? base + 2 * size : 0;
-        return ok = end != 0 && end <= 0x200000;
+        return ok = end != 0 && end <= RAM_BYTES;
     }
     u32 alloc(u32 words) { // from the game's primitive buffer, like its own (0 = full)
         const u32 bytes = 4 * (words + 1), next = r32(rec);
-        if (!ok || (next & 0x1FFFFF) + bytes > end) { ok = false; return 0; }
+        if (!ok || (next & RAM_MASK) + bytes > end) { ok = false; return 0; }
         w32(rec, next + bytes);
         w32(rec + 4, r32(rec + 4) + 1);
         list.push_back({next, words});
@@ -202,10 +202,10 @@ void ot_clear() { for (u32 d = 0; d < OT_LEN; d++) w32(OT + 8 * d + 4, 0); } // 
 
 // Link the ordering table behind the draw env packet again, as f_SYS_80042DE4 did before the flip.
 bool relink(u32 env) {
-    u32 p = env & 0x1FFFFF, term = 0;
+    u32 p = env & RAM_MASK, term = 0;
     for (int i = 0; i < 65536 && !term; i++) {
         const u32 n = r32(p) & 0xFFFFFF;
-        if (n & 0x800000) term = n;
+        if ((n & 0xFFFFFF) == 0xFFFFFF) term = n;
         else p = n;
     }
     if (!term) return false; // not a list that ends
@@ -245,7 +245,7 @@ struct Game {
     u32 put(const char* s) {
         const u32 n = (u32)strlen(s) + 1, a = scratch;
         if (scratch + n > scratch_end) { ok = false; return 0; }
-        for (u32 i = 0; i < n; i++) g_ram[(a + i) & 0x1FFFFF] = (u8)s[i];
+        for (u32 i = 0; i < n; i++) g_ram[(a + i) & RAM_MASK] = (u8)s[i];
         scratch = (scratch + n + 3) & ~3u;
         return a;
     }
@@ -968,7 +968,7 @@ void flow_open(CPU* c, bool all) {
     u8 flags[3][8];
     u8* p[3];
     for (int i = 0; i < 3; i++) {
-        p[i] = g_ram + ((PROFILES + PROFILE_SIZE * i) & 0x1FFFFF);
+        p[i] = g_ram + ((PROFILES + PROFILE_SIZE * i) & RAM_MASK);
         memcpy(flags[i], p[i], 8);
         if (all) memset(p[i], 0xFF, 8);
     }
@@ -1017,7 +1017,7 @@ void flow_apply(int n, const Keys* out) {
             raw = PAD_RAW + 34 + 2 + 8 * (p - 4);
         }
         w16(raw + 2, (u16)~out[p].held);
-        if ((r8(raw + 1) >> 4) == 7) { g_ram[(raw + 6) & 0x1FFFFF] = 0x80; g_ram[(raw + 7) & 0x1FFFFF] = 0x80; }
+        if ((r8(raw + 1) >> 4) == 7) { g_ram[(raw + 6) & RAM_MASK] = 0x80; g_ram[(raw + 7) & RAM_MASK] = 0x80; }
         w16(PAD_EDGE + 16 * (tap ? p : 4 * p), (u16)(out[p].held & ~out[p].edge));
     }
     g_pad_override.frames = OVERRIDE_FRAMES;
@@ -1049,7 +1049,7 @@ void flow_text(u32 off, const char* text) {
     if (!ram_ptr(t) || f.nswaps >= 2) return;
     const u32 at = TEXT_AT + 8 * f.nswaps;
     Flow::Swap& w = f.swaps[f.nswaps++];
-    u8* m = g_ram + (at & 0x1FFFFF);
+    u8* m = g_ram + (at & RAM_MASK);
     w.at = t + off;
     w.old = r32(w.at);
     memcpy(w.code, m, 8);
@@ -1306,7 +1306,7 @@ void flow_post() {
     while (f.nswaps > 0) {
         const Flow::Swap& w = f.swaps[--f.nswaps];
         w32(w.at, w.old);
-        memcpy(g_ram + ((TEXT_AT + 8 * f.nswaps) & 0x1FFFFF), w.code, 8);
+        memcpy(g_ram + ((TEXT_AT + 8 * f.nswaps) & RAM_MASK), w.code, 8);
     }
 }
 
@@ -1338,7 +1338,7 @@ void six_panel(Prims& p, Game& g, int i, int cx, int ty) {
     p.sprite(r.tpage, r.clut, r.u, r.v, r.w, r.h, px + SIX_PIC_W + SIX_ARROW_GAP, ay);
 }
 
-u32 prim_next() { const u32 rec = r32(DRAW_BUF); return ram_ptr(rec) ? r32(rec) & 0x1FFFFF : 0; }
+u32 prim_next() { const u32 rec = r32(DRAW_BUF); return ram_ptr(rec) ? r32(rec) & RAM_MASK : 0; }
 
 // Player p's party dialog, over the screen: a box with an orange rim (as wide as its words need), the question, what
 // it does, X DISBAND / LEAVE, triangle BACK.
@@ -1350,7 +1350,7 @@ void draw_last(u32 lo, u32 hi) {
     std::vector<u32> moved;
     for (int d = OT_LEN - 1; d >= 0; d--) {
         const u32 head = OT + 8 * d, start = head + 4; // oldest (drawn last), newest (drawn first)
-        for (u32 t = r32(start); t && (t & 0x1FFFFF) >= lo && (t & 0x1FFFFF) < hi && moved.size() < 256;) {
+        for (u32 t = r32(start); t && (t & RAM_MASK) >= lo && (t & RAM_MASK) < hi && moved.size() < 256;) {
             moved.push_back(t);
             if (t == r32(head)) { w32(start, 0); break; } // the whole list was ours
             t = 0x80000000u | (r32(t) & 0xFFFFFF);

@@ -4,6 +4,8 @@
 #include "region.h"
 #include "psx.h"
 #include "level_gen.h"
+#include "tbmap.h"
+#include "files.h"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -26,6 +28,8 @@ static u32 s_disc_sectors;
 static u32 msf_to_lba(int m, int s, int f) { return (u32)((m * 60 + s) * 75 + f); }
 
 static void cd_extra_level();
+static void cd_packs();
+static void cd_dat_levels();
 
 bool cd_open(const std::string& cue_path) {
     std::string path = cue_path;
@@ -65,6 +69,8 @@ bool cd_open(const std::string& cue_path) {
         s_tracks[i].length = (i + 1 < s_tracks.size() ? s_tracks[i + 1].start : s_disc_sectors) - s_tracks[i].start;
     plog("cd: %zu tracks, %u sectors\n", s_tracks.size(), s_disc_sectors);
     if (!s_files.empty()) cd_extra_level();
+    if (!s_files.empty()) cd_packs();
+    if (!s_files.empty()) cd_dat_levels();
     return !s_files.empty();
 }
 
@@ -96,23 +102,80 @@ static const u32 MENU_FILE = ra(0x800CF392u), MENU_SPRITES = ra(0x800CDBC0u), ME
 static const u32 MENU_TYPE = ra(0x800CD1D8u), MENU_TYPES = ra(0x800CD1B8u);   // BATTLE SELECT: the type row, its record types
 static const u32 LABEL_FROM[3] = {21, 23, 29};   // the labels the letters come from (level_label)
 
+// Custom levels (tbmap.h): the .tbmap packages in maps/ next to the game, read at start. Each is one more map in
+// BATTLE SELECT after the extra maps above, with the base map it names standing in for it: the game is told that map
+// (its world, rules and player count; its level records give the battle types, the package's modes pick among them),
+// and its level entry in the game's copy of the BUDDIES.DAT index (SYS: sector, size per entry) points while the
+// package is picked at sectors past the end of the disc, which cd_read_raw_sector serves from the package's level.
+// The level can be as big as the game's heap allows (16 MB of RAM, rec.h), not only as big as the base map's.
+struct Pack {
+    tbmap::Map map;
+    u32 lba, sectors;     // where its level is served: past the end of the disc
+    u32 entry;            // the base map's level entry in BUDDIES.DAT
+};
+static std::vector<Pack> s_packs;
+static u32 s_dat, s_dat_size;                 // BUDDIES.DAT's first sector and size: no entry reaches past its end
+static std::atomic<u32> s_pack_pick;          // 1 + the package that is picked, 0 none
+static u32 s_pack_lba;                        // the first sector past the disc that packages are served at
+static u32 s_dat_was[2];                      // the base map's index entry as the game had it, while a package is picked
+static u8 s_pack_head[24];                    // a data sector's header (Mode 2 Form 1), for the packages' sectors
+static const u32 DAT_INDEX = ra(0x80043B60u);   // SYS: the game's copy of the BUDDIES.DAT index, sector + size per entry
+static const u32 PACK_FILE_TYPES[5] = {0, tbmap::DEATHMATCH, tbmap::CAPTURE, tbmap::DOMINATION, tbmap::BOMBBALL};   // by record type
+
 bool extra_on() { return s_extra_pick.load(std::memory_order_relaxed) != 0; }
 u32 extra_index() { return s_extra_pick.load(std::memory_order_relaxed); }
+bool pack_on() { return s_pack_pick.load(std::memory_order_relaxed) != 0; }
 u64 extra_level_hash() { return s_extra_hash; }
 
 static bool is_extra(u32 file) { return g_extra && file >= EXTRA_FILE && file < EXTRA_FILE + s_extras; }
+static const Pack* pack_of(u32 file) {
+    const u32 first = EXTRA_FILE + s_extras;
+    return g_extra && file >= first && file - first < s_packs.size() ? &s_packs[file - first] : nullptr;
+}
 
-u32 extra_file(u32 file) { return is_extra(file) ? EXTRA_AS : file; }
+u32 extra_file(u32 file) {
+    if (const Pack* p = pack_of(file)) return (u32)p->map.base;
+    return is_extra(file) ? EXTRA_AS : file;
+}
 
-// a level record's battle type, for an extra map: only Quarry's death match record counts (0xFF matches no type)
-u32 extra_type(u32 file, u32 type) { return is_extra(file) && type != EXTRA_TYPE ? 0xFFu : type; }
+// a level record's battle type, for an extra map: only Quarry's death match record counts; for a package the base
+// map's records of the types it offers (0xFF matches no type)
+u32 extra_type(u32 file, u32 type) {
+    if (const Pack* p = pack_of(file)) return !p->map.modes || (type < 5 && (p->map.modes & PACK_FILE_TYPES[type])) ? type : 0xFFu;
+    return is_extra(file) && type != EXTRA_TYPE ? 0xFFu : type;
+}
 
 // the last file of BATTLE SELECT's map list for a battle type (a level record's type): for death match 47 (the 48th
 // map; 46, Four Fords, with 5 or 6 players), the game's 45 for the others (their lists, and the time the menu takes
-// over them, as before)
-u32 extra_last(u32 type) { return g_extra && type == EXTRA_TYPE ? EXTRA_FILE + s_extras - 1 : EXTRA_FILE - 1; }
+// over them, as before); after them the packages that offer that type
+u32 extra_last(u32 type) {
+    for (u32 i = (u32)s_packs.size(); g_extra && i-- > 0;)
+        if (!s_packs[i].map.modes || (type < 5 && (s_packs[i].map.modes & PACK_FILE_TYPES[type]))) return EXTRA_FILE + s_extras + i;
+    return g_extra && type == EXTRA_TYPE ? EXTRA_FILE + s_extras - 1 : EXTRA_FILE - 1;
+}
 // the same for the type on BATTLE SELECT's type row
 u32 extra_last_menu() { return extra_last(mem_read32(MENU_TYPES + 4 * (mem_read16(MENU_TYPE) & 3u))); }
+
+// a package picked (1 + its index) or none (0): the base map's index entry points at the package's sectors, or is
+// the game's own again
+static void pack_pick(u32 k) {
+    const u32 was = s_pack_pick.exchange(k);
+    if (was == k) return;
+    if (was) {
+        const Pack& p = s_packs[was - 1];
+        mem_write32(DAT_INDEX + 8 * p.entry, s_dat_was[0]);
+        mem_write32(DAT_INDEX + 8 * p.entry + 4, s_dat_was[1]);
+        plog("cd: %s not picked\n", p.map.name.c_str());
+    }
+    if (k) {
+        const Pack& p = s_packs[k - 1];
+        s_dat_was[0] = mem_read32(DAT_INDEX + 8 * p.entry);
+        s_dat_was[1] = mem_read32(DAT_INDEX + 8 * p.entry + 4);
+        mem_write32(DAT_INDEX + 8 * p.entry, p.lba - s_dat);
+        mem_write32(DAT_INDEX + 8 * p.entry + 4, (u32)p.map.level.size());
+        plog("cd: %s picked (%s, in place of map %d, entry %u)\n", p.map.name.c_str(), p.map.file.c_str(), p.map.base, p.entry);
+    }
+}
 
 // MNU 800C94F0: BATTLE SELECT stores the picked map (c->r[2]) in the game's settings before the battle
 void extra_pick(CPU* c) {
@@ -120,11 +183,42 @@ void extra_pick(CPU* c) {
     if (was && was != k) plog("cd: %s not picked\n", EXTRA_NAME[was - 1]);
     if (k && k != was) plog("cd: %s picked\n", EXTRA_NAME[k - 1]);
     if (k) c->r[2] = EXTRA_AS;
+    const Pack* p = pack_of(f);
+    pack_pick(p ? (u32)(p - s_packs.data()) + 1 : 0);
+    if (p) c->r[2] = (u32)p->map.base;
 }
 
 // every other place that stores a map in the game's settings (story, demo, training, reset)
 void extra_off() {
     if (const u32 k = s_extra_pick.exchange(0)) plog("cd: %s: another map is set\n", EXTRA_TAG[k - 1]);
+    pack_pick(0);
+}
+
+// a package's MAP name in BATTLE SELECT: its name in the letters of the game's labels when they have them all (as
+// extra_label below), else the base map's
+static void pack_label(CPU* c, const Pack& p) {
+    c->r[4] = (u32)(s32)(s16)mem_read16(MENU_SPRITE_OF + 2 * (u32)p.map.base);
+    std::string up = p.map.name;
+    for (char& ch : up) if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+    const size_t sp = up.find(' ');
+    const std::string w0 = up.substr(0, sp), w1 = sp == std::string::npos ? "" : up.substr(sp + 1);
+    const char* const words[2] = {w0.c_str(), w1.c_str()};
+    u16 from[3][7];
+    for (u32 s = 0; s < 3; s++)
+        for (u32 k = 0; k < 7; k++) from[s][k] = mem_read16(MENU_SPRITES + 20 * LABEL_FROM[s] + 2 * k);
+    const u16* v = gpu_vram_shared();
+    std::vector<u16> label;
+    std::string err;
+    if (!level_label(v, from, words, label, err)) return;
+    const u16 rec[7] = {(u16)((448 << 6) | (832 >> 4)), 29, 0, 0, 144, 144, 48};
+    for (u32 k = 0; k < 7; k++) mem_write16(MENU_SPRITES + 20 * EXTRA_SPRITE + 2 * k, rec[k]);
+    bool same = memcmp(v + 448 * 1024 + 832, label.data(), 32) == 0;
+    for (u32 y = 0; same && y < 48; y++) same = memcmp(v + (400 + y) * 1024 + 832, &label[16 + 36 * y], 72) == 0;
+    if (!same) {
+        gpu_vram_write(832, 400, 36, 48, &label[16]);
+        gpu_vram_write(832, 448, 16, 1, label.data());
+    }
+    c->r[4] = EXTRA_SPRITE;
 }
 
 // MNU 800C9E44: BATTLE SELECT draws the MAP name of the current map, sprite c->r[4] (800CAC6C draws record
@@ -133,6 +227,7 @@ void extra_off() {
 // while the letters are not there, Quarry's name.
 void extra_label(CPU* c) {
     const s16 f = (s16)mem_read16(MENU_FILE);
+    if (f >= (s16)EXTRA_FILE && pack_of((u32)f)) return pack_label(c, *pack_of((u32)f));
     if (f < (s16)EXTRA_FILE || !is_extra((u32)f)) return;
     const u32 m = (u32)f - EXTRA_FILE;
     u16 from[3][7];
@@ -172,6 +267,20 @@ static bool read_disc_sector(u32 lba, u8* out) {
 }
 
 bool cd_read_raw_sector(u32 lba, u8* out) {
+    if (const u32 k = s_pack_pick.load(std::memory_order_relaxed); k && lba >= s_pack_lba) {
+        const Pack& p = s_packs[k - 1];
+        if (lba - p.lba < p.sectors) {   // a package's level: a data sector made for it
+            memcpy(out, s_pack_head, 24);
+            const u32 at = lba + 150;
+            out[12] = (u8)((at / 4500 / 10) << 4 | (at / 4500 % 10));
+            out[13] = (u8)((at / 75 % 60 / 10) << 4 | (at / 75 % 60 % 10));
+            out[14] = (u8)((at % 75 / 10) << 4 | (at % 75 % 10));
+            const size_t o = (size_t)(lba - p.lba) * 2048, n = std::min<size_t>(2048, p.map.level.size() - o);
+            memcpy(out + 24, &p.map.level[o], n);
+            memset(out + 24 + n, 0, 2352 - 24 - n);
+            return true;
+        }
+    }
     bool ok = read_disc_sector(lba, out);
     const u32 k = s_extra_pick.load(std::memory_order_relaxed);
     if (ok && k && lba - s_extra_lba < s_extra_sectors)
@@ -238,7 +347,6 @@ static const DatLayout& dat_layout() {
 static const u32 USA_LEVELS = 213, LEVEL_BLOCK = 48;   // level_gen's designs name the USA disc's entries
 
 // BUDDIES.DAT entry n from the disc as it is (the level files of TB_LEVEL_FILE left out), for level_gen
-static u32 s_dat, s_dat_size;   // BUDDIES.DAT's first sector and size: no entry reaches past its end
 static std::vector<u8> s_dat_index;
 static bool dat_entry(u32 n, std::vector<u8>& out) {
     if (s_dat_index.size() < 12 + 8 * ((size_t)n + 1)) return false;
@@ -310,6 +418,72 @@ static void cd_extra_level() {
     s_extra_lba = s_dat + start;
     s_extra_sectors = next - start;
     g_extra = true;
+}
+
+// The custom levels in maps/ (TB_MAPS: another folder): each one read, checked and given its sectors past the disc.
+// Their hashes join the extra maps' (extra_level_hash): online, every machine has to have the same packages.
+static void cd_packs() {
+    const char* env = getenv("TB_MAPS");
+    const std::string dir = env && *env ? std::string(env) : g_base_dir + "maps";
+    std::vector<std::string> files = tbmap::list(dir);
+    if (files.empty()) return;
+    if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
+        plog("cd: custom levels are not supported on this disc yet: %zu left out\n", files.size());
+        return;
+    }
+    if (!s_dat && !dat_index("custom levels", s_dat, s_dat_index, &s_dat_size)) return;
+    u8 raw[2352];
+    if (!read_disc_sector(s_dat, raw)) return;
+    memcpy(s_pack_head, raw, 24);
+    s_pack_lba = std::max<u32>(s_disc_sectors + 150, s_dat + (s_dat_size + 2047) / 2048 + 150);
+    u32 lba = s_pack_lba;
+    u64 all = s_extra_hash ? s_extra_hash : 1469598103934665603ull;
+    for (const std::string& path : files) {
+        std::vector<u8> bytes;
+        if (FILE* f = fopen(path.c_str(), "rb")) {
+            _fseeki64(f, 0, SEEK_END);
+            const long long n = _ftelli64(f);
+            _fseeki64(f, 0, SEEK_SET);
+            if (n > 0 && n <= (long long)tbmap::MAX_PACKAGE_BYTES) {
+                bytes.resize((size_t)n);
+                if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) bytes.clear();
+            }
+            fclose(f);
+        }
+        Pack p;
+        std::string err;
+        if (bytes.empty()) err = "cannot read it, or it is bigger than " + std::to_string(tbmap::MAX_PACKAGE_BYTES >> 20) + " MB";
+        else tbmap::parse(bytes, path, p.map, err);
+        for (const Pack& q : s_packs)
+            if (err.empty() && q.map.id == p.map.id) err = "the same id as " + q.map.file;
+        if (!err.empty()) { plog("cd: custom level %s left out: %s\n", path.c_str(), err.c_str()); continue; }
+        p.entry = dat_layout().levels + (u32)p.map.base;
+        p.sectors = (u32)((p.map.level.size() + 2047) / 2048);
+        p.lba = lba;
+        lba += p.sectors;
+        all = tbmap::fnv((const u8*)&p.map.hash, sizeof p.map.hash, all);
+        plog("cd: custom level %s: \"%s\" %s by %s, %zu bytes, in place of map %d, BATTLE SELECT file %u\n", path.c_str(),
+             p.map.name.c_str(), p.map.version.c_str(), p.map.author.c_str(), p.map.level.size(), p.map.base,
+             EXTRA_FILE + s_extras + (u32)s_packs.size());
+        s_packs.push_back(std::move(p));
+    }
+    if (s_packs.empty()) return;
+    s_extra_hash = all;
+    g_extra = true;
+}
+
+// BUDDIES.DAT's index and the level entries (a block of 48, dat_layout), hashed at start: a disc image whose levels
+// were edited (the level editor's ISO) has another fingerprint, so it never plays online with the original
+static u64 s_dat_hash;
+u64 cd_dat_hash() { return s_dat_hash; }
+static void cd_dat_levels() {
+    if (!s_dat && !dat_index("the disc's levels", s_dat, s_dat_index, &s_dat_size)) return;
+    u64 h = tbmap::fnv(s_dat_index.data(), s_dat_index.size());
+    std::vector<u8> e;
+    for (u32 n = 0; n < LEVEL_BLOCK; n++)
+        if (dat_entry(dat_layout().levels + n, e)) h = tbmap::fnv(e.data(), e.size(), h);
+    s_dat_hash = h;
+    plog("cd: the disc's levels: fnv %016llx\n", (unsigned long long)h);
 }
 
 // Four Fords' loading screen. The game shows Quarry's loading picture (BUDDIES.DAT entry 367, uploaded whole to
@@ -531,7 +705,11 @@ static u8 stat() {
     return s;
 }
 
-static u64 sector_period() { return (s_mode & 0x80) ? CPU_HZ / 150 : CPU_HZ / 75; }
+// a custom level's sectors (past the disc) come 4 times as fast: a level of several MB loads in a few seconds
+static u64 sector_period() {
+    const u64 p = (s_mode & 0x80) ? CPU_HZ / 150 : CPU_HZ / 75;
+    return s_pack_pick.load(std::memory_order_relaxed) && s_pos >= s_pack_lba ? p / 4 : p;
+}
 
 // ---------------------------------------------------------------- sector reading
 static void ev_read(int);

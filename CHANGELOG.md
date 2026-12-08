@@ -8,8 +8,15 @@
 - One launcher for the USA and the European disc: it starts the game of the disc you pick.
 - European disc (SCES-02986): pick the language in the launcher (Settings, Game); the game starts in it, no language screen.
 - Online nicknames: type yours on the launcher's Online page; every player of a room sees everyone's name and ping.
+- Custom levels: `.tbmap` files in the `maps` folder next to the game are more maps in BATTLE SELECT, each standing
+  in for one of the game's maps (its world, rules and players). A level can be many MB: the emulated console has 16 MB
+  of RAM, its heap above the 2 MB the console had. Make one with `tools/tbmap_pack.py`; see `docs/CUSTOM_LEVELS.md`.
+- A level can place up to 24 humans and mechs (the game had room for 9) and 64 units in all; more are left out instead
+  of a black screen.
 
 ### Changed
+- Online: the disc's levels and the custom levels are part of the disc check, so players with different levels (an
+  edited disc image, other `.tbmap` files) are not put in the same game (PROTO 22).
 - The game opens straight at the main menu: no logos or intro movies.
 - A new install opens in 16:9: widescreen on, a 1600 × 900 window (smaller if the screen is), and the internal
   resolution that fills it, so the HUD sits sharp in the screen's corners. Settings you already have stay as they are.

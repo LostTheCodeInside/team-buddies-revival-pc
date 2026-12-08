@@ -97,7 +97,8 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 // 20: the battle picked in the launcher comes with START (Start.battle) and BATTLE SELECT and TEAM SELECT go by
 //     themselves (online_menu.cpp: the flow with netplay_battle)
 // 21: every player's nickname: HELLO brings it to the host, LOBBY to everyone (the player list, netplay_players)
-const u16 PROTO = 21; // 4: the frames of a load take no input (netplay_sync);
+// 22: the disc's levels and the custom levels (.tbmap) are in the disc check (the online fingerprint)
+const u16 PROTO = 22; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
                       // 8: 5 or 6 players: more land on Chocks Wahay! (six.cpp: six_more_land)
@@ -109,6 +110,8 @@ const u16 PROTO = 21; // 4: the frames of a load take no input (netplay_sync);
                       // 14: Four Fords' new layout (fourfords.inc: a whole map, level_gen.cpp: read_design "map:")
                       // 15: a 48th map, Death Match with 2-6 players (cdrom.cpp: map48.inc, BATTLE SELECT file 47;
                       //     six.cpp MAPS: its bases 5 and 6)
+                      // 22 (21 is the launcher's waiting room): main RAM 16 MB, the heap above 2 MB (rec.h, bios.cpp);
+                      //     custom levels (cdrom.cpp: maps/*.tbmap); the disc's levels in its fingerprint (cd_dat_hash)
 const double SIX_CPI = 1.0; // 5-6 players: the session's CPU, cycles per instruction (the console: 2; 1.5 can hang a load)
 const int DEFAULT_PORT = 7845;
 const int MAX_PLAYERS = 6;   // 5 and 6: g_six, a second multitap in port 2 (six.cpp, sio.cpp)
@@ -346,7 +349,7 @@ u64 build_id() {
 }
 u64 ram_hash() {
     u64 h = 1469598103934665603ull;
-    for (u32 i = 0; i < 0x200000; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
+    for (u32 i = 0; i < RAM_BYTES; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
     return h;
 }
 
@@ -2781,12 +2784,13 @@ static void start_lobby(const Plan& p) {
     s_worker = std::thread(lobby_thread, p.mode, p.target, p.server, p.port, p.delay);
 }
 
-// the disc's fingerprint: its executable and Four Fords, built at start (cdrom.cpp): only machines that built the same
-// level play together
+// the disc's fingerprint: its executable, Four Fords and the custom levels (cdrom.cpp), and BUDDIES.DAT's index and
+// level entries (cd_dat_hash: an edited disc image): only machines with the same levels play together
 static u64 disc_id(const std::vector<u8>& exe) {
     u64 d = fnv(exe.data(), exe.size());
     if (const u64 h = extra_level_hash()) d = fnv(&h, sizeof h, d);
-    return d;
+    const u64 dat = cd_dat_hash();
+    return fnv(&dat, sizeof dat, d);
 }
 
 void netplay_ids(const std::vector<u8>& exe, u64& build, u64& disc) {

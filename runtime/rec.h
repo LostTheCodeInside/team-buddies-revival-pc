@@ -32,7 +32,17 @@ void rt_events(CPU* c);
 #define SAFEPOINT() do { if (g_cycles >= g_next_event) rt_events(c); } while (0)
 
 // ------------------------------------------------------------------ memory
-extern u8* g_ram;          // 2 MB main RAM
+// Main RAM: 16 MB, eight times the PlayStation's 2 MB, for custom levels (maps/*.tbmap) bigger than the game's own.
+// The game finds its size at start (bios.cpp: the SN startup's RAM size word) and gives what is above its 2 MB to its
+// heap. 16 MB is the most the console's DMA can reach: its addresses, and the GPU's linked lists, are 24 bits.
+constexpr u32 RAM_BYTES = 0x01000000, RAM_MASK = RAM_BYTES - 1;
+// The top 1 MB is the port's: the game is told its RAM ends below it (bios.cpp), so its heap and stack never reach it.
+constexpr u32 PORT_RAM = 0x80000000u + RAM_BYTES - 0x100000;
+// The units placed by a level (PLD block 6: farmers, legionnaires, yetis, mechs ...) live in a pool of 9 places
+// (GAME 800E0F5C); custom levels may place more: 24 places of 904 bytes at PORT_RAM (recomp.cpp patches, all builds).
+const u32 NPC_UNITS = PORT_RAM, NPC_PLACES = 24;
+bool unit_pools_full();   // ENG 8006D3C8: no place for one more placed unit (it is left out, as when a pool is full)
+extern u8* g_ram;
 extern u8 g_scratch[1024]; // data cache used as scratchpad
 
 u8 io_read8(u32 a);
@@ -44,21 +54,21 @@ void io_write32(u32 a, u32 v);
 
 static inline u8 mem_read8(u32 a) {
     u32 p = a & 0x1FFFFFFF;
-    if (p < 0x00800000) return g_ram[p & 0x1FFFFF];
+    if (p < RAM_BYTES) return g_ram[p & RAM_MASK];
     if ((p & 0xFFFFFC00) == 0x1F800000) return g_scratch[p & 0x3FF];
     return io_read8(a);
 }
 static inline u16 mem_read16(u32 a) {
     u32 p = a & 0x1FFFFFFF;
     u16 v;
-    if (p < 0x00800000) { memcpy(&v, g_ram + (p & 0x1FFFFE), 2); return v; }
+    if (p < RAM_BYTES) { memcpy(&v, g_ram + (p & (RAM_MASK & ~1u)), 2); return v; }
     if ((p & 0xFFFFFC00) == 0x1F800000) { memcpy(&v, g_scratch + (p & 0x3FE), 2); return v; }
     return io_read16(a);
 }
 static inline u32 mem_read32(u32 a) {
     u32 p = a & 0x1FFFFFFF;
     u32 v;
-    if (p < 0x00800000) { memcpy(&v, g_ram + (p & 0x1FFFFC), 4); return v; }
+    if (p < RAM_BYTES) { memcpy(&v, g_ram + (p & (RAM_MASK & ~3u)), 4); return v; }
     if ((p & 0xFFFFFC00) == 0x1F800000) { memcpy(&v, g_scratch + (p & 0x3FC), 4); return v; }
     return io_read32(a);
 }
@@ -68,9 +78,9 @@ void watch_hit(u32 a, u32 v, int size);
 
 static inline void mem_write8(u32 a, u8 v) {
     u32 p = a & 0x1FFFFFFF;
-    if (p < 0x00800000) {
-        if ((p & 0x1FFFFF) - g_watch_lo < g_watch_len) watch_hit(a, v, 1);
-        g_ram[p & 0x1FFFFF] = v;
+    if (p < RAM_BYTES) {
+        if ((p & RAM_MASK) - g_watch_lo < g_watch_len) watch_hit(a, v, 1);
+        g_ram[p & RAM_MASK] = v;
         return;
     }
     if ((p & 0xFFFFFC00) == 0x1F800000) { g_scratch[p & 0x3FF] = v; return; }
@@ -78,9 +88,9 @@ static inline void mem_write8(u32 a, u8 v) {
 }
 static inline void mem_write16(u32 a, u16 v) {
     u32 p = a & 0x1FFFFFFF;
-    if (p < 0x00800000) {
-        if ((p & 0x1FFFFE) - g_watch_lo < g_watch_len) watch_hit(a, v, 2);
-        memcpy(g_ram + (p & 0x1FFFFE), &v, 2);
+    if (p < RAM_BYTES) {
+        if ((p & (RAM_MASK & ~1u)) - g_watch_lo < g_watch_len) watch_hit(a, v, 2);
+        memcpy(g_ram + (p & (RAM_MASK & ~1u)), &v, 2);
         return;
     }
     if ((p & 0xFFFFFC00) == 0x1F800000) { memcpy(g_scratch + (p & 0x3FE), &v, 2); return; }
@@ -88,9 +98,9 @@ static inline void mem_write16(u32 a, u16 v) {
 }
 static inline void mem_write32(u32 a, u32 v) {
     u32 p = a & 0x1FFFFFFF;
-    if (p < 0x00800000) {
-        if ((p & 0x1FFFFC) - g_watch_lo < g_watch_len) watch_hit(a, v, 4);
-        memcpy(g_ram + (p & 0x1FFFFC), &v, 4);
+    if (p < RAM_BYTES) {
+        if ((p & (RAM_MASK & ~3u)) - g_watch_lo < g_watch_len) watch_hit(a, v, 4);
+        memcpy(g_ram + (p & (RAM_MASK & ~3u)), &v, 4);
         return;
     }
     if ((p & 0xFFFFFC00) == 0x1F800000) { memcpy(g_scratch + (p & 0x3FC), &v, 4); return; }
@@ -220,7 +230,9 @@ u32 netplay_frame();
 extern bool g_extra;
 bool extra_on();
 u32 extra_index();   // 0: none, 1: Four Fords, 2: the 48th map
+bool pack_on();      // a custom level (maps/*.tbmap) is picked
 u64 extra_level_hash();
+u64 cd_dat_hash();  // BUDDIES.DAT's index and level entries as on the disc (an edited image differs)
 u32 extra_file(u32 file);
 u32 extra_type(u32 file, u32 type);
 u32 extra_last(u32 type);

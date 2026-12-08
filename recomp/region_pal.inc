@@ -147,13 +147,51 @@ static Patch k_patches[] = {
     {"TUTO", 0x8011D35Cu, "c->r[2] + 9452u", "(g_six ? SIX_UNITS : c->r[2] + 9452u)"},
     {"TUTO", 0x8011D67Cu, "c->r[2] + 9452u", "(g_six ? SIX_UNITS : c->r[2] + 9452u)"},
     {"GAME", 0x800E3414u, "0x10u", "(g_six ? SIX_UNIT_PLACES : 0x10u)"},
-    {"GAME", 0x800E3464u, "0x21u", "(g_six ? SIX_UNIT_PLACES + 17u : 0x21u)"},
+    {"GAME", 0x800E3464u, "0x21u", "((g_six ? SIX_UNIT_PLACES : 0x10u) + 8u + NPC_PLACES)"},   // and the placed units' (below)
     {"GAME", 0x800E346Cu, "0xFu", "(g_six ? SIX_UNIT_PLACES - 1u : 0xFu)"},
     {"GAME", 0x800E42E4u, "0xFu", "(g_six ? SIX_UNIT_PLACES - 1u : 0xFu)"},
     {"GAME", 0x800E4340u, "14912u", "(g_six ? SIX_UNIT_PLACES * 932u : 14912u)"},
     // online: the radar's mark functions (entry hooks below) before they return
     {"ENG", 0x8008B50Cu, nullptr, "online_radar_mark_end();"},
     {"ENG", 0x8008B7D4u, nullptr, "online_radar_mark_end();"},
+    // Placed units (PLD block 6): the pool of buddies, humans and mechs a level places (types 7, 8, 10, 13, 18, 35,
+    // 46-48, 51-53, 56, 57; GAME 800E0F5C: 9 places of 904 bytes at 8010E090) has NPC_PLACES at NPC_UNITS (rec.h), in
+    // every build, for custom levels with many: its base in the 10 functions that find a unit from its place, the cap
+    // the pool is made with, the two loops over every place and the end of a third. Its ids are in the block above.
+    {"ENG", 0x8008BC88u, "c->r[2] + 1316u", "NPC_UNITS"},
+    {"ENG", 0x8008C3F4u, "c->r[2] + 1316u", "NPC_UNITS"},
+    {"ENG", 0x80095684u, "c->r[2] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E35ACu, "c->r[2] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E3708u, "c->r[4] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E3990u, "c->r[3] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E3B00u, "c->r[2] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E3EA8u, "c->r[3] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E42BCu, "c->r[19] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E437Cu, "c->r[19] + 1316u", "NPC_UNITS"},
+    {"GAME", 0x800E3424u, "0x9u", "NPC_PLACES"},
+    {"GAME", 0x800E35A4u, "0x8u", "(NPC_PLACES - 1u)"},
+    {"GAME", 0x800E42C0u, "0x8u", "(NPC_PLACES - 1u)"},
+    {"GAME", 0x800E4384u, "c->r[4] + 8136u", "c->r[4] + NPC_PLACES * 904u"},
+    // ... and when a pool is full all the same, the unit is left out (the game would take the full pool's 0x8000 for a
+    // place), and a unit type's 9th spawn point is not written past its 8 (into the type's objective list)
+    {"ENG", 0x8006F8F4u, "c->r[4] = c->r[6] + 0u;", "if (unit_pools_full()) { c->r[17] = c->r[17] + 8u; goto L_8006FA8C; } c->r[4] = c->r[6] + 0u;"},
+    {"ENG", 0x8006F9E8u, "c->r[2] = (u32)mem_read16((c->r[18] + 98u));", "if (mem_read16(c->r[18] + 98u) >= 8u) goto L_8006FA20; c->r[2] = (u32)mem_read16((c->r[18] + 98u));"},
+    // GAME 800E06F4, the units a level needs, before it loads: a list of 20 on the stack, one entry per placed unit and
+    // no check. The frame is 88 bytes bigger, so the list holds 64 (the saved registers move up).
+    {"GAME", 0x800E2BB8u, "- 80u", "- 168u"},
+    {"GAME", 0x800E2EB8u, "+ 80u", "+ 168u"},
+    {"GAME", 0x800E2BBCu, "+ 72u", "+ 160u"},
+    {"GAME", 0x800E2BC4u, "+ 60u", "+ 148u"},
+    {"GAME", 0x800E2BCCu, "+ 64u", "+ 152u"},
+    {"GAME", 0x800E2BD4u, "+ 56u", "+ 144u"},
+    {"GAME", 0x800E2BE4u, "+ 76u", "+ 164u"},
+    {"GAME", 0x800E2BE8u, "+ 68u", "+ 156u"},
+    {"GAME", 0x800E2E9Cu, "+ 76u", "+ 164u"},
+    {"GAME", 0x800E2EA0u, "+ 72u", "+ 160u"},
+    {"GAME", 0x800E2EA4u, "+ 68u", "+ 156u"},
+    {"GAME", 0x800E2EA8u, "+ 64u", "+ 152u"},
+    {"GAME", 0x800E2EACu, "+ 60u", "+ 148u"},
+    {"GAME", 0x800E2EB0u, "+ 56u", "+ 144u"},
 };
 // code run at a function's entry, and after the call (jal) at an address
 static Hook k_entry_hooks[] = {

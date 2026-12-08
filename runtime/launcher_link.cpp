@@ -60,11 +60,11 @@ const int MAPS_MOST = 48;             // the game's 46 and the port's two extra 
 
 std::string game_word(u32 off) {
     const u32 t = mem_read32(STRINGS);
-    if ((t & 0x1FFFFF) == 0 || (t & 0x1FFFFF) >= 0x1FF000) return "";
-    const u32 a = mem_read32(t + off) & 0x1FFFFF;
+    if ((t & RAM_MASK) == 0 || (t & RAM_MASK) >= RAM_BYTES - 0x1000) return "";
+    const u32 a = mem_read32(t + off) & RAM_MASK;
     std::string s;
     for (u32 i = 0; a && i < 24; i++) {
-        const u8 ch = g_ram[(a + i) & 0x1FFFFF];
+        const u8 ch = g_ram[(a + i) & RAM_MASK];
         if (!ch) break;
         if (ch == ' ' || ch == '\n') s += '_';                     // a space, or the line break of a two-line word
         else if (ch >= 32 && ch < 127 && ch != '|') s += (char)ch; // the rest (control bytes, accents) left out
@@ -74,13 +74,13 @@ std::string game_word(u32 off) {
 
 // BATTLE SELECT's maps and the rows' words, if the menus have them in memory
 std::string maps_lines() {
-    const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
-    if (!a || a >= 0x1FF000) return "";
+    const u32 a = mem_read32(MAP_FILE) & RAM_MASK;
+    if (!a || a >= RAM_BYTES - 0x1000) return "";
     const u32 t = 0x80000000u | a;
     std::string m = "TBMAPS 1 ";
     for (int k = 0; k < MAPS_MOST; k++) {
         const u32 n = mem_read16(t + 4 + 4 * k), first = mem_read16(t + 6 + 4 * k);
-        if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) continue;
+        if (n == 0 || n > 8 || (a + (first + n) * 4) >= RAM_BYTES - 0x1000) continue;
         std::string recs;
         for (u32 r = 0; r < n; r++) {
             const u32 at = t + (first + r) * 4;
