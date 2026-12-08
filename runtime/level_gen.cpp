@@ -2017,6 +2017,20 @@ bool level_loading(const std::vector<u8>& level, const std::vector<u8>& quarry, 
     return level_loading(level, quarry, flog, doggie, words, nullptr, out, err);
 }
 
+bool level_overview(const std::vector<u8>& level, std::vector<u16>& out, std::string& err) {
+    err.clear();
+    try {
+        out = ground(Buf(level.begin(), level.end()));
+        return true;
+    } catch (const Fail& f) {
+        err = f.msg;
+    } catch (const std::exception& e) {
+        err = std::string("level_overview: ") + e.what();
+    }
+    out.clear();
+    return false;
+}
+
 bool level_loading(const std::vector<u8>& level, const std::vector<u8>& quarry, const std::vector<u8>& flog,
                    const std::vector<u8>& doggie, const char* const words[2], const LevelView* view,
                    std::vector<u16>& out, std::string& err) {

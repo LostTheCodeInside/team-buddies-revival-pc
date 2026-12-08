@@ -13,9 +13,13 @@
   of RAM, its heap above the 2 MB the console had. Make one with `tools/tbmap_pack.py`; see `docs/CUSTOM_LEVELS.md`.
 - Maps page in the launcher: the custom levels in the `maps` folder (name, author, the map each stands in for, battle
   types, size), Add from file (a newer version of the same level replaces the old one), Remove, Open folder.
-- Quick battle against the computer: on the launcher's Maps page pick a map (the game's or a custom level), the
-  battle type and the computer teams, and the game starts straight in the battle; every custom level has its own Play
-  button. `--battle-now map=N|id type=0-3 cpus=1-3 limit=0-4 toys=0-24` on the game's command line does the same.
+- Solo against the computer: Online, Solo vs computer opens the same room as online play, alone: pick the battle type,
+  the map, the limit, the toys and the computer teams, then Start battle; the game opens straight in the battle and the
+  room comes back when it ends. Every custom level on the Maps page has a Play button that opens it there.
+- The map picker: the waiting room's map is a picture of the map; clicking it shows every map that fits as a tile,
+  the game's maps and the custom levels apart, each drawn from above by the game (`--map-pictures`).
+- `--battle-now map=N|id type=0-3 cpus=1-3 limit=0-4 toys=0-24` starts the game straight in a battle against the
+  computer.
 - Online on custom levels: the host picks a custom level in the waiting room and the players that don't have it get it
   from the host before the start (kept in their `maps` folder); during the session BATTLE SELECT offers that level
   alone, on every machine alike. Players with different `maps` folders now meet in the same rooms (PROTO 22).

@@ -484,6 +484,41 @@ static void cd_packs() {
 // ---- online (netplay.cpp): the host's custom level travels to the players, and a session sees that one alone
 u64 cd_pack_hash(u32 file) { const Pack* p = pack_of(file); return p ? p->map.hash : 0; }
 u32 cd_session_pack_file() { return EXTRA_FILE + s_extras; }
+// --map-pictures DIR (the launcher's map picker): each map from above as DIR/map_<n>.png (BATTLE SELECT's 0..47) and
+// DIR/custom_<id>.png, 160 x 120; maps whose level does not draw are left out. Returns how many were written.
+int cd_map_pictures(const std::string& dir) {
+    make_dirs(dir);
+    auto write = [&](const std::vector<u8>& level, const std::string& name) {
+        std::vector<u16> pic;
+        std::string err;
+        if (level.empty() || !level_overview(level, pic, err)) { plog("map pictures: %s: %s\n", name.c_str(), err.c_str()); return false; }
+        tbmap::Image img;
+        img.w = 160;
+        img.h = 120;
+        img.rgba.resize((size_t)img.w * img.h);
+        for (int y = 0; y < img.h; y++)
+            for (int x = 0; x < img.w; x++) {
+                u32 r = 0, g = 0, b = 0;
+                for (int k = 0; k < 16; k++) {
+                    const u16 p = pic[(size_t)(y * 4 + k / 4) * 640 + x * 4 + k % 4];
+                    r += (p & 31) * 255 / 31; g += ((p >> 5) & 31) * 255 / 31; b += ((p >> 10) & 31) * 255 / 31;
+                }
+                img.rgba[(size_t)y * img.w + x] = r / 16 | (g / 16) << 8 | (b / 16) << 16 | 0xFF000000u;
+            }
+        const std::vector<u8> png = tbmap::png_write(img);
+        if (FILE* f = fopen((dir + PATH_SEP + name + ".png").c_str(), "wb")) { fwrite(png.data(), 1, png.size(), f); fclose(f); return true; }
+        return false;
+    };
+    int n = 0;
+    std::vector<u8> e;
+    for (u32 f = 0; f < EXTRA_FILE; f++) n += dat_entry(dat_layout().levels + f, e) && write(e, "map_" + std::to_string(f));
+    for (u32 m = 0; m < s_extras; m++) n += write(s_extra_data[m], "map_" + std::to_string(EXTRA_FILE + m));
+    for (const Pack& p : s_packs) n += write(p.map.level, "custom_" + p.map.id);
+    plog("map pictures: %d written to %s\n", n, dir.c_str());
+    return n;
+}
+
+std::string cd_pack_id(u32 file) { const Pack* p = pack_of(file); return p ? p->map.id : ""; }
 int cd_pack_file_by_id(const std::string& id) {
     for (u32 i = 0; i < s_view.size(); i++)
         if (s_packs[s_view[i]].map.id == id) return (int)(EXTRA_FILE + s_extras + i);

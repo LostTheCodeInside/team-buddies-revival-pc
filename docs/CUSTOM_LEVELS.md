@@ -43,8 +43,8 @@ Other files are left alone (room for later: a preview, a loading picture).
 The launcher's **Maps** page lists them, adds one from a file (a package with the same `id` is replaced: an update)
 and removes them. The level editor's **Export .tbmap** button makes one from the level you edit.
 
-**Quick battle** on the Maps page (or a level's own **Play**) starts the game straight in a battle against the
-computer: `--battle-now map=<BATTLE SELECT map, or a custom level's id> type=<0-3|auto> cpus=<1-3|auto>
+**Solo vs computer** (the Online page) and a level's own **Play** (the Maps page) open the waiting room alone, with
+computer teams (`--solo`, `runtime/launcher_link.cpp`); its Start plays the battle picked there through `--battle-now map=<BATTLE SELECT map, or a custom level's id> type=<0-3|auto> cpus=<1-3|auto>
 limit=<0-4> toys=<0-24>` (`runtime/online_menu.cpp`: the menus are driven from HOME through TEAM SELECT and BATTLE
 SELECT, then the player plays; after the battle the menus are the game's again).
 

@@ -25,6 +25,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +47,12 @@ static void sock_close(LinkSock s) { close(s); }
 
 namespace {
 bool s_background = false;   // the window is not shown yet
+// --solo: the launcher's solo room, a battle against the computer (online_menu.cpp: g_quick). Its state line is a room
+// of one that can start; "cpus N" sets the computer teams, "start" the battle (the window shows once it has loaded);
+// when the battle is over the game ends, and the launcher's room starts another one.
+bool s_solo = false;
+int s_solo_cpus = -1;          // -1: as many as the map holds
+int s_solo_state = 0;          // 0 waiting, 1 asked to start, 2 the battle is on
 LinkSock s_sock = NO_SOCK;
 sockaddr_in s_to = {};
 std::string s_last;          // the state line sent last
@@ -106,8 +113,8 @@ std::string maps_lines() {
         if (recs.empty()) continue;
         m += std::to_string(f) + ":" + recs + ";";
         std::string w;
-        for (char ch : name) w += ch == ' ' || ch == '|' || ch == '\n' ? '_' : ch;
-        names += std::to_string(f) + "=" + w + "|";
+        for (char ch : name) w += ch == ' ' || ch == '|' || ch == '/' || ch == '\n' ? '_' : ch;
+        names += std::to_string(f) + "=" + w + "/" + cd_pack_id(f) + "|";   // the id: the map picker's picture
     }
     std::string w = "TBTEXT 1 limits=";
     for (int i = 0; i < 5; i++) w += (i ? "|" : "") + game_word(TXT_LIMITS + 4 * i);
@@ -122,6 +129,13 @@ long long now_ms() {
 }
 
 std::string state_line() {
+    if (s_solo) {
+        char line[200];
+        snprintf(line, sizeof line, "TBROOM 1 stage=%d host=1 quick=0 code=- count=1 me=0 slots=4 percent=0 start=%d playing=%d "
+                 "slot=3,0,0,0,0,0 ping=-1,-1,-1,-1,-1,-1 solo=1 error=", s_solo_state ? 5 : 4, s_solo_state ? 0 : 1,
+                 s_solo_state == 2 ? 1 : 0);
+        return line;
+    }
     const LobbyInfo L = netplay_lobby();
     const bool playing = netplay_active() && !s_background;
     char head[256];
@@ -150,7 +164,22 @@ std::string state_line() {
 
 void command(const std::string& c) {
     plog("launcher: %s\n", c.c_str());
-    if (c == "start") netplay_lobby_start();
+    if (c == "start" && s_solo) {
+        if (s_solo_state) return;
+        const BattleSetup b = netplay_battle_pick();
+        g_quick = QuickBattle();
+        g_quick.on = true;
+        g_quick.map = b.on ? b.map : 0;
+        g_quick.type = b.on ? b.type : -1;
+        g_quick.limit = b.on ? b.limit : 1;
+        g_quick.toys = b.on ? b.toys : 0;
+        g_quick.cpus = s_solo_cpus;
+        s_solo_state = 1;
+        plog("launcher: solo battle: map %d, type %d, limit %d, toys %d, computer teams %d\n", g_quick.map, g_quick.type,
+             g_quick.limit, g_quick.toys, g_quick.cpus);
+    } else if (c.compare(0, 5, "cpus ") == 0) s_solo_cpus = std::clamp(atoi(c.c_str() + 5), -1, 3);
+    else if (c == "leave" && s_solo) platform_request_quit();
+    else if (c == "start") netplay_lobby_start();
     else if (c == "leave") {
         if (netplay_lobby().stage != LOBBY_OFF) netplay_lobby_leave(); // --exit-after-session: the game ends
         else if (!netplay_leave()) platform_request_quit();
@@ -170,6 +199,7 @@ void launcher_link_start(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--background")) s_background = true;
         else if (!strcmp(argv[i], "--control") && i + 1 < argc) port = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--solo")) s_solo = true;
     }
     if (port <= 0 || port > 65535) return;
 #ifdef _WIN32
@@ -200,6 +230,20 @@ void launcher_link_tick() {
         s_background = false;
         plog("launcher: the match begins: the window shows\n");
         platform_show_window();
+    }
+    // solo: the window when the battle has loaded; the game ends when the battle is over (back in the menus)
+    if (s_solo && s_solo_state) {
+        const bool battle = rec_loaded_overlays().find("GAME") != std::string::npos;
+        if (s_solo_state == 1 && battle) {
+            s_solo_state = 2;
+            s_background = false;
+            plog("launcher: the solo battle begins: the window shows\n");
+            platform_show_window();
+        } else if (s_solo_state == 2 && !battle && rec_loaded_overlays().find("MNU") != std::string::npos) {
+            plog("launcher: the solo battle is over: back to the launcher\n");
+            platform_request_quit();
+            s_solo_state = 3;
+        }
     }
     if (s_sock == NO_SOCK) return;
     char buf[256];

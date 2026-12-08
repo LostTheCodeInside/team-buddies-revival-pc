@@ -200,6 +200,9 @@ int main(int argc, char** argv) {
             fclose(f);
             return 0;
         }
+    // --map-pictures DIR: the launcher's map picker asks for each map from above (cdrom.cpp); the game ends, no window
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--map-pictures")) return cd_map_pictures(argv[i + 1]) > 0 ? 0 : 1;
     launcher_link_start(argc, argv); // before the window: --background creates it hidden
     if (!platform_init()) fatal("Cannot create the game window");
     g_renderer = nullptr;

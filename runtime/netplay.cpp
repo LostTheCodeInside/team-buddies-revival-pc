@@ -2938,6 +2938,7 @@ LobbyInfo netplay_lobby() {
 
 void netplay_lobby_start() { s_start_req = true; }
 void netplay_set_battle(const BattleSetup& b) { s_battle_pick = b; }
+BattleSetup netplay_battle_pick() { return s_battle_pick; }
 BattleSetup netplay_battle() { return s_active ? s_battle : BattleSetup{}; }
 
 bool netplay_emote(int what) {

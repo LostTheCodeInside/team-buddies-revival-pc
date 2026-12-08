@@ -58,4 +58,10 @@ u64 fnv(const u8* p, size_t n, u64 h = 1469598103934665603ull);
 bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit);
 u32 crc32(const u8* p, size_t n, u32 c = 0);
 
+struct Image { int w = 0, h = 0; std::vector<u32> rgba; };   // RGBA8 (r in the low byte), straight alpha
+// PNG (8-bit gray, gray+alpha, RGB, RGBA; palette of 1-8 bits; not interlaced) into img. False for another kind.
+bool png_read(const u8* data, size_t n, Image& img);
+// img as a PNG (RGBA8, stored without compression)
+std::vector<u8> png_write(const Image& img);
+
 }  // namespace tbmap
