@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 - 2026-12-08
 
 ### Added
-- European disc (SCES-02986) support, experimental. Thanks Mattia!
-- The other European disc (SCES-01923, English/French/German), experimental.
+- European disc (SCES-02986) support, experimental: build it from source, the downloads stay USA-only. Thanks Mattia!
+- The other European disc (SCES-01923, English/French/German), experimental, also built from source.
 
 ### Fixed
 - Saving no longer stutters the game, and a save finished right before quitting is kept.
