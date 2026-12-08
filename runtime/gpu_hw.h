@@ -4,6 +4,7 @@
 #pragma once
 #include "psx.h"
 #include "ai_upscale.h"
+#include "texpack.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -77,6 +78,7 @@ struct HwRenderer : Renderer {
     std::vector<HwVertex> batch;
     int batch_kind = -1;          // 0 opaque, 1 blended, 2 two-pass
     int batch_mode = 0;
+    bool batch_rep = false;       // the batch's primitives show texture pictures (texpack.h): drawn through their cells
     HwRect batch_scissor = {};
     bool dirty[16][32] = {};       // 32x32 tiles needing a copy to the sampling texture
     bool any_dirty = false;
@@ -114,7 +116,7 @@ struct HwRenderer : Renderer {
         c.scale = S;
         c.true_color = g_settings.true_color ? 1 : 0;
         // 1 bilinear, 2 xBR (ai too: its pictures are shown through the xBR cache's cells)
-        c.filter = g_settings.texture_filter == TEX_AI ? (int)TEX_XBR : std::clamp(g_settings.texture_filter, 0, (int)TEX_XBR);
+        c.filter = g_settings.texture_filter == TEX_AI || batch_rep ? (int)TEX_XBR : std::clamp(g_settings.texture_filter, 0, (int)TEX_XBR);
         c.samples = MS;
         c.copy_off[0] = copy_off[0];
         c.copy_off[1] = copy_off[1];
@@ -224,6 +226,9 @@ struct HwRenderer : Renderer {
         int since;   // xc_frame the cell was last drawn (15-bit: its texels last taken)
         int ai;      // texture_filtering = ai: AI_* below
         u64 ai_hash; // its picture's (ai_up::hash)
+        const texpack::Image* rep; // a texture picture for its texels (texpack.h), shown in the cell; nullptr none
+        u32 rbox;    // the square of texels that picture covers
+        bool rep_up; // the picture is in the cell
     };
     struct XcBucket { std::vector<int> cells; size_t hand = 0; int full = -1; }; // cells of one size; full: frame none was free
     struct XcShelf { int y, h, x; };
@@ -248,6 +253,7 @@ struct HwRenderer : Renderer {
     static int xc_pow2(int n) { int p = 16; while (p < n) p <<= 1; return p; }
 
     void xc_clear() {
+        tp_none.clear();
         xc_map.clear();
         xc_entries.clear();
         xc_buckets.clear();
@@ -330,6 +336,8 @@ struct HwRenderer : Renderer {
         e.serial = e.checked = 0;
         e.seen = xc_source(k);
         e.changed = -1000;
+        e.rep = nullptr;
+        e.rep_up = false;
         xc_map[k] = idx;
         return idx;
     }
@@ -338,7 +346,9 @@ struct HwRenderer : Renderer {
     // texture_filtering = ai also 15-bit rectangles (pictures): their cells only ever show an AI picture
     bool xc_wanted(int flags, const GpuDrawState& st, bool rect) const {
         const int f = g_settings.texture_filter;
-        if ((f != TEX_XBR && f != TEX_AI) || !(flags & PF_TEXTURED) || (st.icon >= 0 && st.icon_w && st.icon_h)) return false;
+        if (!(flags & PF_TEXTURED) || (st.icon >= 0 && st.icon_w && st.icon_h)) return false;
+        if (texpack::active() && !(st.tex_mask_x | st.tex_mask_y)) return true;   // texture pictures: any depth
+        if (f != TEX_XBR && f != TEX_AI) return false;
         return ((st.texpage >> 7) & 3) < 2 || (f == TEX_AI && rect);
     }
 
@@ -347,8 +357,10 @@ struct HwRenderer : Renderer {
     // (sprite); texture_filtering = ai redraws every cell's texels (xc_ai), rectangles and polygons; 15-bit ones (only
     // rectangles) get a cell only once their AI picture is in
     bool xc_cell(const GpuDrawState& st, u32 box, u32& cell, bool rect) {
+        xc_rep = false;
         if (xc_mb != g_settings.xbr_cache_mb || xc_scale != S) xc_setup(g_settings.xbr_cache_mb);
         if (!xc_side) return false;
+        const bool filt = g_settings.texture_filter == TEX_XBR || g_settings.texture_filter == TEX_AI;
         const int pw = ((int)((box >> 16) & 255) - (int)(box & 255) + 1) * S, ph = ((int)(box >> 24) - (int)((box >> 8) & 255) + 1) * S;
         // too big: over a quarter of the atlas side; a rectangle texture_filtering = ai redraws (a picture, at most
         // 256x256 texels) up to the whole side, so it still gets its cell (and its AI picture) at scales 6-8
@@ -373,6 +385,9 @@ struct HwRenderer : Renderer {
             }
             if (valid) {
                 xc_n.hit++;
+                xc_rep = e.rep != nullptr;
+                if (e.rep) { if (!e.rep_up) tp_upload(e, box, pw, ph); cell = e.cell; return true; }
+                if (!filt) return false;   // here for its picture only, and it has none
                 if (ai) xc_ai(e, st, box);
                 if (deep && e.ai != AI_SHOWN) return false;
                 cell = e.cell;
@@ -381,7 +396,20 @@ struct HwRenderer : Renderer {
             // written to: drawn again once it has held still for two frames
             if (xc_frame - e.changed < 2 || px > xc_budget) { xc_n.miss++; return false; }
         } else {
+            // without xBR / ai the cache is there for texture pictures only: none, no cell (asked again when its
+            // texels change)
+            if (!filt) {
+                auto no = tp_none.find(k);
+                if (no != tp_none.end() && xc_source(k) <= no->second) return false;
+            }
+            u32 rb = 0;
+            const texpack::Image* pic = texpack::active() ? tp_find(st, box, rb) : nullptr;
+            if (!filt && !pic) { tp_none[k] = xc_pre; return false; }
             if (px > xc_budget || (idx = xc_place(k, pw, ph)) < 0) { xc_n.miss++; return false; }
+            xc_entries[idx].rep = pic;
+            xc_entries[idx].rbox = rb;
+            xc_entries[idx].rep_up = false;
+            tp_found = true;
         }
         XcEntry& e = xc_entries[idx];
         // drawn from copy as it was before this primitive's own write (a primitive drawing onto its own texels
@@ -390,6 +418,18 @@ struct HwRenderer : Renderer {
         e.used = xc_frame;
         e.since = xc_frame;
         e.ai = AI_NEW;
+        if (!tp_found) { // texels written to since: their picture again
+            e.rep = texpack::active() ? tp_find(st, box, e.rbox) : nullptr;
+            e.rep_up = false;
+        }
+        tp_found = false;
+        xc_rep = e.rep != nullptr;
+        if (e.rep) {
+            tp_upload(e, box, pw, ph);
+            cell = e.cell;
+            return true;
+        }
+        if (!filt) return false;
         if (!deep) {
             xc_budget -= px;
             xc_n.baked++;
@@ -416,6 +456,68 @@ struct HwRenderer : Renderer {
         if (deep && e.ai != AI_SHOWN) return false;
         cell = e.cell;
         return true;
+    }
+
+    // ------------------------------------------------------------ texture pictures (texpack.h)
+    // A primitive's texels are found by the hash of a square: the 64 x 64 texels of its page that hold its box, or
+    // the box when it crosses one (then a picture covers that box alone). Without xBR / ai the cache gets cells for
+    // primitives that have a picture only; tp_none remembers the keys that have none (until their texels change).
+    std::unordered_map<XcKey, u32, XcHash> tp_none;
+    bool xc_rep = false;    // the last xc_cell's cell holds a texture picture
+    bool tp_found = false;  // xc_cell: the new entry's picture is looked up already
+    u32 tp_gen = 0;         // texpack::generation() the cells were made with
+
+    static u32 tp_region(u32 box) {
+        const u32 u0 = box & 255, v0 = (box >> 8) & 255, u1 = (box >> 16) & 255, v1 = box >> 24;
+        if ((u0 >> 6) != (u1 >> 6) || (v0 >> 6) != (v1 >> 6)) return box;
+        const u32 ru = u0 & ~63u, rv = v0 & ~63u;
+        return ru | rv << 8 | (ru + 63) << 16 | (rv + 63) << 24;
+    }
+
+    // the picture for the box's square (rbox), nullptr none; with TB_TEXTURE_DUMP the square is written out
+    const texpack::Image* tp_find(const GpuDrawState& st, u32 box, u32& rbox) {
+        rbox = tp_region(box);
+        if (!ai_texels(st, rbox)) return nullptr;
+        const int w = (int)((rbox >> 16) & 255) - (int)(rbox & 255) + 1, h = (int)(rbox >> 24) - (int)((rbox >> 8) & 255) + 1;
+        const int P = ai_up::PAD, W = w + 2 * P;
+        const u64 hash = ai_up::hash(ai_px.data(), W, h + 2 * P);
+        if (const texpack::Image* img = texpack::find(hash)) return img;
+        std::vector<u32> t((size_t)w * h);
+        for (int y = 0; y < h; y++) memcpy(&t[(size_t)y * w], &ai_px[(size_t)(y + P) * W + P], (size_t)w * 4);
+        texpack::dump(hash, t.data(), w, h);
+        return nullptr;
+    }
+
+    // the cell (pw x ph atlas pixels for the box's texels) from e's picture, which covers e.rbox: bilinear,
+    // premultiplied as the atlas holds it
+    void tp_upload(XcEntry& e, u32 box, int pw, int ph) {
+        const texpack::Image& im = *e.rep;
+        const float ru = (float)(e.rbox & 255), rv = (float)((e.rbox >> 8) & 255);
+        const float rw = (float)(((e.rbox >> 16) & 255) - (e.rbox & 255) + 1), rh = (float)((e.rbox >> 24) - ((e.rbox >> 8) & 255) + 1);
+        const float sx = im.w / rw, sy = im.h / rh;   // picture pixels per texel
+        const float u0 = (float)(box & 255) - ru, v0 = (float)((box >> 8) & 255) - rv;
+        std::vector<u32> px((size_t)pw * ph);
+        auto at = [&](int x, int y) { return im.rgba[(size_t)std::clamp(y, 0, im.h - 1) * im.w + std::clamp(x, 0, im.w - 1)]; };
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                const float fx = (u0 + (x + 0.5f) / S) * sx - 0.5f, fy = (v0 + (y + 0.5f) / S) * sy - 0.5f;
+                const int ix = (int)std::floor(fx), iy = (int)std::floor(fy);
+                const float ax = fx - ix, ay = fy - iy;
+                float c[4] = {0, 0, 0, 0};
+                for (int k = 0; k < 4; k++) {
+                    const u32 p = at(ix + (k & 1), iy + (k >> 1));
+                    const float wgt = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay), a = (p >> 24) / 255.0f * wgt;
+                    c[0] += (p & 255) * a; c[1] += ((p >> 8) & 255) * a; c[2] += ((p >> 16) & 255) * a; c[3] += a;
+                }
+                const u32 a = (u32)std::lround(std::min(1.0f, c[3]) * 255.0f);
+                // a picture's alpha is either way: the game's texels are opaque or not, never between
+                px[(size_t)y * pw + x] = a < 128 ? 0u : (u32)std::lround(std::min(255.0f, c[0] / c[3])) |
+                                                       (u32)std::lround(std::min(255.0f, c[1] / c[3])) << 8 |
+                                                       (u32)std::lround(std::min(255.0f, c[2] / c[3])) << 16 | 0xFF000000u;
+            }
+        flush(); // what was batched before comes first
+        xc_upload((int)(e.cell & 0x3FFF), (int)(e.cell >> 14), pw, ph, px.data());
+        e.rep_up = true;
     }
 
     // ------------------------------------------------------------ texture_filtering = ai (ai_upscale.cpp)
@@ -523,9 +625,14 @@ struct HwRenderer : Renderer {
             ai_on = ai;
         }
         if (ai) ai_up::next_frame(g_settings.log_level);
-        if (xc_side && g_settings.texture_filter != TEX_XBR && !ai) xc_setup(0);
+        if (xc_side && g_settings.texture_filter != TEX_XBR && !ai && !texpack::active()) xc_setup(0);
         xc_frame++;
         xc_budget = 512LL * 512 * S * S;
+        if (tp_gen != texpack::generation()) { // other pictures (a custom level picked or left): cells drawn again
+            tp_gen = texpack::generation();
+            if (xc_side) { flush(); xc_clear(); }
+        }
+        if (tp_none.size() > 65536) tp_none.clear();
         if (!xc_side) return;
         if (xc_starved == xc_frame - 1 && xc_frame - xc_cleared > 600) {
             flush();
@@ -625,6 +732,7 @@ struct HwRenderer : Renderer {
                         (u32)std::max(v[0].u, std::max(v[1].u, v[2].u)) << 16 | (u32)std::max(v[0].v, std::max(v[1].v, v[2].v)) << 24;
         u32 xc = 0;
         const bool cached = xc_wanted(flags, st, false) && xc_cell(st, box, xc, false);
+        if ((cached && xc_rep) != batch_rep) { flush(); batch_rep = cached && xc_rep; }
         for (int k = 0; k < 3; k++) {
             HwVertex o = hv(v[k].x, v[k].y, v[k].r, v[k].g, v[k].b, v[k].u, v[k].v, flags, st, box);
             o.w = v[k].w;
@@ -659,6 +767,7 @@ struct HwRenderer : Renderer {
         const bool hd = st.glyph >= 0 && st.icon < 0 && (flags & PF_TEXTURED) && !fx && !fy && glyph_place(st.glyph, cell, lohi);
         u32 xc = 0;
         const bool cached = !hd && xc_wanted(flags, st, true) && xc_cell(st, box, xc, true);
+        if ((cached && xc_rep) != batch_rep) { flush(); batch_rep = cached && xc_rep; }
         auto vert = [&](float px, float py, float u, float v) {
             HwVertex o = hv(px, py, r, g, b, u, v, flags, st, box);
             if (hd) { // HD letter: its atlas cell, rim / letter palette entries, uv from the sprite's corner

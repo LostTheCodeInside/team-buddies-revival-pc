@@ -14,8 +14,9 @@ A zip file (stored or deflated) with:
 | `manifest.json` | what the level is (below) |
 | `level.bind` | the level: the BIND of a `BUDDIES.DAT` level entry, as the level editor writes it |
 | `level/` | or the same files one by one: `<NAME>.TIM`, `TIM.BND`, `MDL.BND`, `<NAME>.PLD`, `<NAME>.PND`, `<NAME>.CL2`, `<NAME>.PTH` |
+| `textures/<hash>.png` | texture pictures, drawn while the level is picked (below) |
 
-Other files are left alone (room for later: a preview, a loading picture, textures).
+Other files are left alone (room for later: a preview, a loading picture).
 
 ```json
 {
@@ -54,6 +55,21 @@ console's DMA reaches (24-bit addresses). The top 1 MB is the port's.
 A level may place more units than the game had room for: 24 humans and mechs (PLD block 6; the game: 9) and a list of
 64 to load (the game: 20). Past that a unit is left out, where the game showed a black screen.
 
+## Texture pictures
+
+With the hardware renderer the game's texels can be drawn from pictures of any size (`runtime/texpack.h`). The
+renderer knows the texels a primitive draws by a hash of their colours, wherever they are in VRAM: the 64 x 64 texel
+square of the texture page that holds them (a ground cell, a model's texture), or the sprite's own box when it is not
+in one square. A PNG named `<16 hex digits>.png` after that hash is drawn instead, scaled to the internal
+resolution (a 256 x 256 picture over a 64 x 64 square shows its detail at resolution scale 4).
+
+- `TB_TEXTURE_DUMP=<folder>` writes every square drawn as such a PNG (once each): redraw them, keep the names.
+- The `textures/` folder next to the game (`TB_TEXTURES`: another one): pictures for the whole game.
+- `textures/` in a `.tbmap`: pictures for that level, while it is picked (they win over the folder's).
+
+A picture's alpha is opaque or not at 50% (the game's texels have no in-between). Pictures change only what is drawn,
+never the game's memory: online play does not depend on them, but a package's pictures are part of its hash.
+
 ## Online
 
 The disc check of a session takes in the custom levels and the disc's own levels: everybody needs the same `.tbmap`
@@ -64,4 +80,5 @@ files (sending them to the other players is a later step).
 - 2 to 4 players: the map variants for 5 and 6 are the game's maps'.
 - The loading picture is the base map's.
 - Not on the SCES-01923 disc (its address of the index is not checked yet).
-- The map stays 64 x 64 cells, the textures fit the console's 1 MB of video memory.
+- The map stays 64 x 64 cells; texture pictures replace the level's own textures, the number of textures a level has
+  stays what the console's 1 MB of video memory holds.

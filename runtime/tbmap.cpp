@@ -23,7 +23,9 @@ typedef uint16_t u16;
 u32 rd16(const u8* p) { return (u32)p[0] | (u32)p[1] << 8; }
 u32 rd32(const u8* p) { return rd16(p) | rd16(p + 2) << 16; }
 
-u32 crc32(const u8* p, size_t n) {
+}  // namespace
+
+u32 crc32(const u8* p, size_t n, u32 start) {
     static u32 table[256];
     if (!table[1])
         for (u32 i = 0; i < 256; i++) {
@@ -31,10 +33,12 @@ u32 crc32(const u8* p, size_t n) {
             for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
             table[i] = c;
         }
-    u32 c = 0xFFFFFFFFu;
+    u32 c = start ^ 0xFFFFFFFFu;
     for (size_t i = 0; i < n; i++) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
     return c ^ 0xFFFFFFFFu;
 }
+
+namespace {
 
 // ---------------------------------------------------------------- inflate (RFC 1951)
 struct Huffman {
@@ -328,6 +332,12 @@ std::string text(const Json& m, const char* k, size_t most) {
 
 }  // namespace
 
+bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit) {
+    out.clear();
+    Inflate inf(in, n, out, limit);
+    return inf.run();
+}
+
 bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::vector<u8>>>& files, std::string& err) {
     files.clear();
     const size_t n = zip.size();
@@ -418,6 +428,16 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
         else if (rel.compare(0, 6, "level/") == 0 && rel.find('/', 6) == std::string::npos) parts.push_back(f);
+        else if (rel.compare(0, 9, "textures/") == 0 && rel.size() == 9 + 20 && rel.compare(25, 4, ".png") == 0) {
+            u64 h = 0;
+            bool hex = true;
+            for (size_t i = 9; i < 25; i++) {
+                const char c = rel[i];
+                hex &= (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                h = h << 4 | (u64)(c <= '9' ? c - '0' : c - 'a' + 10);
+            }
+            if (hex) out.textures.emplace_back(h, f.second);
+        }
     }
     if (!manifest) { err = "no manifest.json"; return false; }
     Json m;

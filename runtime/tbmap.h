@@ -8,6 +8,7 @@
 //                   domination, capture), each one the base map has (none given: all of them).
 //   level.bind      the level: the BIND of a BUDDIES.DAT level entry (TIM, TIM.BND, MDL.BND, PLD, PND, CL2, PTH),
 //   or level/       the same files one by one, put together in that order (by their extensions).
+//   textures/       <hash>.png: pictures drawn in place of the game's texels while the level is picked (texpack.h).
 // Any other file is kept for later formats and the launcher (preview.png ...) and ignored here.
 // No code from a package ever runs: it is data the game reads as one of its own levels.
 #pragma once
@@ -33,6 +34,7 @@ struct Map {
     int base = -1;             // BATTLE SELECT map the level stands in for
     u32 modes = 0;             // Mode bits asked for (0: all the base map has)
     std::vector<u8> level;     // the BIND
+    std::vector<std::pair<u64, std::vector<u8>>> textures;   // textures/<16 hex digits>.png: texture pictures (texpack.h)
     u64 hash = 0;              // FNV-1a of the whole .tbmap file: the same package on every machine
 };
 
@@ -51,5 +53,9 @@ std::vector<std::string> list(const std::string& dir);
 std::vector<u8> make_bind(const std::vector<std::pair<std::string, std::vector<u8>>>& files);
 
 u64 fnv(const u8* p, size_t n, u64 h = 1469598103934665603ull);
+
+// Raw deflate data (RFC 1951) into out, at most limit bytes. False for damaged data or more than limit.
+bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit);
+u32 crc32(const u8* p, size_t n, u32 c = 0);
 
 }  // namespace tbmap

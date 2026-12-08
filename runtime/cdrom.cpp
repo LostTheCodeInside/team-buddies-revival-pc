@@ -5,6 +5,7 @@
 #include "psx.h"
 #include "level_gen.h"
 #include "tbmap.h"
+#include "texpack.h"
 #include "files.h"
 #include <atomic>
 #include <chrono>
@@ -166,6 +167,7 @@ static void pack_pick(u32 k) {
         mem_write32(DAT_INDEX + 8 * p.entry, s_dat_was[0]);
         mem_write32(DAT_INDEX + 8 * p.entry + 4, s_dat_was[1]);
         plog("cd: %s not picked\n", p.map.name.c_str());
+        texpack::set_level({});
     }
     if (k) {
         const Pack& p = s_packs[k - 1];
@@ -174,6 +176,7 @@ static void pack_pick(u32 k) {
         mem_write32(DAT_INDEX + 8 * p.entry, p.lba - s_dat);
         mem_write32(DAT_INDEX + 8 * p.entry + 4, (u32)p.map.level.size());
         plog("cd: %s picked (%s, in place of map %d, entry %u)\n", p.map.name.c_str(), p.map.file.c_str(), p.map.base, p.entry);
+        texpack::set_level(p.map.textures);
     }
 }
 
@@ -462,9 +465,9 @@ static void cd_packs() {
         p.lba = lba;
         lba += p.sectors;
         all = tbmap::fnv((const u8*)&p.map.hash, sizeof p.map.hash, all);
-        plog("cd: custom level %s: \"%s\" %s by %s, %zu bytes, in place of map %d, BATTLE SELECT file %u\n", path.c_str(),
-             p.map.name.c_str(), p.map.version.c_str(), p.map.author.c_str(), p.map.level.size(), p.map.base,
-             EXTRA_FILE + s_extras + (u32)s_packs.size());
+        plog("cd: custom level %s: \"%s\" %s by %s, %zu bytes, %zu texture pictures, in place of map %d, BATTLE SELECT file %u\n",
+             path.c_str(), p.map.name.c_str(), p.map.version.c_str(), p.map.author.c_str(), p.map.level.size(),
+             p.map.textures.size(), p.map.base, EXTRA_FILE + s_extras + (u32)s_packs.size());
         s_packs.push_back(std::move(p));
     }
     if (s_packs.empty()) return;
