@@ -287,8 +287,10 @@ def carry_immediates(img, ua, pa, frm, to, what):
     for old, new in forms:
         if frm and old in frm:
             frm2 = frm.replace(old, new)
-            to2 = to.replace(old, new)
-            # numbers in `to` off the same base: shifted by the same amount (the six-player variants)
+            parts = to.split(old)
+            # numbers in `to` off the same base: shifted by the same amount (the six-player variants). Only around
+            # the immediate `from` names: shifted again, the European one would be wrong where its sign is not
+            # the USA one's (MNU: USA - 3182u, SCES-02986 + 6278u)
             if sext(iu) >= 256 or sext(iu) <= -256:
                 delta = sext(ip) - sext(iu)
                 def shift(m):   # the immediate itself too, where `to` names it in another form than `from`
@@ -296,8 +298,8 @@ def carry_immediates(img, ua, pa, frm, to, what):
                     if abs(v - abs(sext(iu))) <= 8192:
                         return f"{v + (delta if sext(iu) > 0 else -delta)}u"
                     return m.group(0)
-                to2 = re.sub(r"\b(\d+)u\b", shift, to2)
-            return frm2, to2, True
+                parts = [re.sub(r"\b(\d+)u\b", shift, x) for x in parts]
+            return frm2, new.join(parts), True
     notes.append(f"{what}: {img} {ua:08X} -> {pa:08X}: immediate {iu:04X} -> {ip:04X} but `from` ({frm}) names no form of it")
     return frm, to, False
 

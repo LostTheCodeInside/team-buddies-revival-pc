@@ -116,7 +116,7 @@ static Patch k_patches[] = {
     {"MNU", 0x800CE6E0u, "(u32)mem_read8((c->r[3] + 1u))", "extra_type(c->r[7], (u32)mem_read8((c->r[3] + 1u)))"},
     {"MNU", 0x800CE804u, "(u32)mem_read8((c->r[3] + 1u))", "extra_type(c->r[7], (u32)mem_read8((c->r[3] + 1u)))"},
     {"MNU", 0x800CE5F0u, "c->r[4] << 2", "extra_file(c->r[4]) << 2"},
-    {"MNU", 0x800CB938u, "(u32)mem_read16((c->r[30] + 6278u))", "extra_file((u32)mem_read16((c->r[30] + -3182u)))"},
+    {"MNU", 0x800CB938u, "(u32)mem_read16((c->r[30] + 6278u))", "extra_file((u32)mem_read16((c->r[30] + 6278u)))"},
     {"MNU", 0x800CB9E4u, "mem_write16(", "if (g_extra) extra_pick(c); mem_write16("},
     {"MNU", 0x800CC338u, nullptr, "if (g_extra) extra_label(c);"},
     {"EXE", 0x8001A234u, "mem_write16(", "if (g_extra) extra_off(); mem_write16("},
