@@ -394,7 +394,13 @@ static void solo_go();
 static void game_exited(int code) {
     s_game = false;
     room_ended();
-    if (s_solo_again && code == 0) { s_solo_again = false; solo_go(); return; }
+    if (s_solo_again && code == 0) { // the room's game runs unseen: the launcher shows the room again
+        s_solo_again = false;
+        SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        plat::game_ended();
+        solo_go();
+        return;
+    }
     s_solo_again = false;
     settings_load(s_ini); // the game saves hotkey changes (F2-F11) on exit
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
