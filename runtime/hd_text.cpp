@@ -120,7 +120,7 @@ static int find(u16 texpage, u16 clut, int u0, int v0, int w, int h) {
         g.f0 = (u8)f0;
         g.f1 = (u8)f1;
     }
-    if (!two_tone(g)) return s_by_key[key] = -1;
+    if (g_settings.font != 1 && !two_tone(g)) return s_by_key[key] = -1; // Volter takes only its two colours
     s_glyphs.push_back(std::move(g));
     s_by_key[key] = (int)s_glyphs.size() - 1;
     return (int)s_glyphs.size() - 1;

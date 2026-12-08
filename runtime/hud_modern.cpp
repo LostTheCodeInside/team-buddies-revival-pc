@@ -92,8 +92,12 @@ static u32 rgb555(u16 c) {
 
 bool hud_modern_on() { return g_settings.hud_style == 1; }
 
+static bool s_battle, s_battle_next; // the battle HUD (health or ammo) was seen in the last frame shown / this one
+
+bool hud_battle() { return s_battle; }
+
 bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w) {
-    if (!hud_modern_on() || n <= 0) return false;
+    if (n <= 0) return false;
     if (std::abs(area_w - display_w) > 16) return false; // split screen: each half keeps the game's HUD
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
     struct D { int x; char ch; };
@@ -115,6 +119,8 @@ bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w
     else if (my < area_h / 3 && icon < 0 && mx > area_w / 3 && mx < area_w * 2 / 3) kind = P_TIMER;
     else kind = -1;
     if (kind < 0) return false;
+    if (kind != P_TIMER) s_battle_next = true;
+    if (!hud_modern_on()) return false; // hud_style = original: only noted
     std::sort(digits.begin(), digits.end(), [](const D& a, const D& b) { return a.x < b.x; });
     Piece& pc = s_next[kind];
     pc.on = true;
@@ -143,6 +149,8 @@ static bool same(const Piece& a, const Piece& b) {
 }
 
 void hud_modern_frame() {
+    s_battle = s_battle_next;
+    s_battle_next = false;
     for (int i = 0; i < P_COUNT; i++) {
         if (!same(s_next[i], s_shown[i])) { s_shown[i] = s_next[i]; s_changed = true; }
         s_next[i].on = false;

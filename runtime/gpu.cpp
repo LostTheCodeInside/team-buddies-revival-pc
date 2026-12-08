@@ -303,7 +303,7 @@ static void w2_anchor(const W2Group& gr, float left, float w, float top, float h
 static void w2_corners(float left, float w, float top, float h, float kx, float ky) {
     s_w2_corners.clear();
     float mx, my;
-    if (!hud_modern_on() || !hud_modern_margin((int)w, (int)h, mx, my)) return;
+    if (!hud_modern_on() || !hud_battle() || !hud_modern_margin((int)w, (int)h, mx, my)) return;
     for (const W2Group& gr : s_w2g) {
         if ((gr.x1 - gr.x0 + 1) * 5 >= w * 3) continue; // wide: drawn as it is
         float px, py;
@@ -329,7 +329,8 @@ static void w2_corner_pivots(float px, float py, float kx, float ky, float& cx, 
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool world) {
     if (s_w2.empty()) return;
-    const float k = w2_narrow(), hs = std::clamp(g_settings.hud_scale, 50, 100) / 100.f;
+    // hud_scale: the battle HUD only (menus over a 3D scene, like the park map's frame, keep their shape)
+    const float k = w2_narrow(), hs = hud_battle() ? std::clamp(g_settings.hud_scale, 50, 100) / 100.f : 1.f;
     const GpuDrawState& a = s_w2[0].ds; // one drawing area for all of them
     const float left = a.clip_x1, w = (float)(a.clip_x2 - a.clip_x1 + 1);
     const float top = a.clip_y1, h = (float)(a.clip_y2 - a.clip_y1 + 1);
@@ -345,7 +346,7 @@ static void w2_flush(bool world) {
         if (gpu_tracing())
             plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f,%.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0,
                  gr.y0, gr.x1, gr.y1, pivot, pivoty);
-        if (!world && !wide && hud_modern_on()) { // hud_style = modern: health, ammo and timer drawn by hud_modern.cpp
+        if (!world && !wide) { // health, ammo and timer: drawn by hud_modern.cpp (hud_style = modern), or noted
             std::vector<HudPrim> hp;
             for (size_t i = gr.first; i < end; i++) {
                 const W2Prim& p = s_w2[i];
