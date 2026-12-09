@@ -12,6 +12,7 @@
 // window pixels per icon pixel, so nothing is filtered. Presentation only: nothing emulated reads any of this.
 #include "psx.h"
 #include "region.h"
+#include "rec.h"
 #include "platform_common.h"
 #include <algorithm>
 #include <cmath>
@@ -641,4 +642,119 @@ const FpsOverlay* hud_modern_menu_button(int ww, int wh, bool hot) {
     s_menu_ov.x = px0 + margin - 2 * k;
     s_menu_ov.y = py0 + (int)vh - margin - left_h + 3 * k - 3 * k - s_menu_btn.h;
     return &s_menu_ov;
+}
+
+// ---------------------------------------------------------------- online: the nicknames over the buddies
+// Over the buddy each player steers, everyone sees that player's nickname (this machine's own in yellow, as in the
+// player list), whatever the HUD style. Every machine runs the whole match, so where those buddies are is in its own
+// RAM: the player of view k (links, +8) steers a unit (+0) standing at s16 +8, +10, +12 (x, y down, z). This
+// machine's camera (links, +4) has its eye at s16 +0, +2, +4 and looks at s16 +64, +66, +68; the game turns that into
+// the GTE's rotation (right, up, ahead, the up row scaled to the screen's shape: the camera matrix it keeps in the
+// scratchpad) and projects with the GTE's H and centre (OFX, OFY), as here, the widescreen hack's squeeze included.
+// Drawing only: nothing of the match is written. A name is left out when its buddy is behind the camera or off the
+// picture. TB_NAMETAGS (tests, offline too): "Ann,Bob" names the views' players in order.
+namespace {
+const int TAG_MAX = 6;
+const int HEAD = 330; // world units from a buddy's feet to just over its head
+const u32 SCRATCH_CAMERA = 0x1F800384u; // the camera matrix of the last view built (GTE layout)
+Canvas s_tag[TAG_MAX];
+FpsOverlay s_tag_ov[TAG_MAX];
+std::string s_tag_key[TAG_MAX];
+int s_tag_k[TAG_MAX];
+
+struct Cam { float px, py, pz, r[3][3]; bool ok; };
+
+// this machine's camera as the GTE sees it (rows of the rotation, already scaled)
+Cam camera_of(u32 cam) {
+    Cam c{};
+    if (!in_ram(cam)) return c;
+    c.px = (s16)mem_read16(cam + 0); c.py = (s16)mem_read16(cam + 2); c.pz = (s16)mem_read16(cam + 4);
+    float f[3] = {(float)(s16)mem_read16(cam + 64) - c.px, (float)(s16)mem_read16(cam + 66) - c.py, (float)(s16)mem_read16(cam + 68) - c.pz};
+    const float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    const float rl = std::sqrt(f[0] * f[0] + f[2] * f[2]);
+    if (fl < 1 || rl < 1e-3f * fl) return c;
+    for (float& v : f) v /= fl;
+    const float r[3] = {f[2] * fl / rl, 0, -f[0] * fl / rl}; // level, to the right of where it looks
+    const float u[3] = {f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]};
+    // the up row's scale: the second row's length in the game's own camera matrix (0.46 in every battle seen)
+    float ys = 0;
+    for (int i = 0; i < 3; i++) {
+        const float m = (s16)mem_read16(SCRATCH_CAMERA + 6 + 2 * i) / 4096.f;
+        ys += m * m;
+    }
+    ys = std::sqrt(ys);
+    if (!(ys > 0.2f && ys < 1.5f)) ys = 0.4608f;
+    for (int i = 0; i < 3; i++) { c.r[0][i] = r[i]; c.r[1][i] = u[i] * ys; c.r[2][i] = f[i]; }
+    c.ok = true;
+    return c;
+}
+
+// a world point on the screen (the display's pixels); false behind the camera
+bool project(const Cam& c, float x, float y, float z, float& sx, float& sy) {
+    const float d[3] = {x - c.px, y - c.py, z - c.pz};
+    float v[3];
+    for (int i = 0; i < 3; i++) v[i] = c.r[i][0] * d[0] + c.r[i][1] * d[1] + c.r[i][2] * d[2];
+    if (v[2] < 64) return false;
+    const float h = (float)(gte_read_ctrl(26) & 0xFFFF);
+    float px = v[0] * h / v[2];
+    if (g_gpu_widescreen_hack) px = px * g_gpu_widescreen_q16 / 65536.f;
+    sx = px + (s32)gte_read_ctrl(24) / 65536.f;
+    sy = v[1] * h / v[2] + (s32)gte_read_ctrl(25) / 65536.f;
+    return true;
+}
+} // namespace
+
+int nametag_overlays(int ww, int wh, const FpsOverlay** out) {
+    const char* test = getenv("TB_NAMETAGS");
+    const NetPlayers np = test ? NetPlayers() : netplay_players();
+    std::vector<std::pair<std::string, bool>> names; // nickname, this machine's
+    for (int k = 0; k < np.count && k < TAG_MAX; k++) names.push_back({latin1(np.p[k].name), np.p[k].me});
+    if (test)
+        for (const char* p = test; *p && names.size() < TAG_MAX;) {
+            const char* end = strchr(p, ',');
+            names.push_back({latin1(std::string(p, end ? end - p : strlen(p)).c_str()), names.empty()});
+            if (!end) break;
+            p = end + 1;
+        }
+    if (names.empty() || ww <= 0 || wh <= 0 || rec_loaded_overlays().find("GAME") == std::string::npos) return 0;
+    if (!test && !netplay_active()) return 0;
+    const DisplayInfo d = gpu_display();
+    if (d.w <= 0 || d.h <= 0) return 0;
+    const int me = test ? 0 : std::max(0, netplay_local_slot());
+    const Cam cam = camera_of(mem_read32(links() + 12 * me + 4));
+    if (!cam.ok) return 0;
+    double vw, vh;
+    picture_size(ww, wh, 240, vw, vh);
+    const double px0 = (ww - vw) / 2, py0 = (wh - vh) / 2, lines = d.interlaced ? d.h / 2.0 : d.h;
+    const int k = std::max(1, unit(vh));
+    int n = 0;
+    for (int i = 0; i < (int)names.size(); i++) {
+        const u32 pl = mem_read32(links() + 12 * i + 8), u = in_ram(pl) ? mem_read32(pl) : 0;
+        if (!in_ram(u) || names[i].first.empty()) continue;
+        float sx, sy;
+        if (!project(cam, (s16)mem_read16(u + 8), (float)(s16)mem_read16(u + 10) - HEAD, (s16)mem_read16(u + 12), sx, sy)) continue;
+        const double wx = px0 + sx * vw / d.w, wy = py0 + sy * vh / std::max(1.0, lines);
+        const std::string key = names[i].first + (names[i].second ? "*" : "");
+        Canvas& cv = s_tag[i];
+        if (key != s_tag_key[i] || k != s_tag_k[i]) {
+            s_tag_key[i] = key;
+            s_tag_k[i] = k;
+            std::vector<u8> m;
+            int tw, th;
+            text_mask(names[i].first, m, tw, th, true);
+            cv.w = tw * k;
+            cv.h = th * k;
+            cv.px.assign((size_t)cv.w * cv.h, 0);
+            cv.text(names[i].first, 0, 0, k, names[i].second ? 0xFFD84A : 0xFFFFFF, true);
+            s_tag_ov[i].rgba = cv.px.data();
+            s_tag_ov[i].w = cv.w;
+            s_tag_ov[i].h = cv.h;
+            s_tag_ov[i].version++;
+        }
+        s_tag_ov[i].x = (int)std::lround(wx - cv.w / 2.0);
+        s_tag_ov[i].y = (int)std::lround(wy - cv.h);
+        if (s_tag_ov[i].x + cv.w <= px0 || s_tag_ov[i].x >= px0 + vw || s_tag_ov[i].y + cv.h <= py0 || s_tag_ov[i].y >= py0 + vh) continue;
+        out[n++] = &s_tag_ov[i];
+    }
+    return n;
 }

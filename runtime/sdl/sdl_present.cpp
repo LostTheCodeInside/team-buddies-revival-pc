@@ -24,8 +24,8 @@ static SDL_GPUTransferBuffer* s_image_up;
 static int s_image_w, s_image_h;
 static SDL_GPUGraphicsPipeline* s_pipe_ov_window, * s_pipe_ov_shot; // the FPS counter's chip (premultiplied alpha)
 struct OverlayTex { SDL_GPUTexture* tex; SDL_GPUTransferBuffer* up; int w, h; unsigned version; };
-static const int OV_N = 7;
-static OverlayTex s_ov[OV_N]; // over the picture: the modern HUD (3), the FPS counter, the notices, the ping, the online pause menu
+static const int OV_N = 13;
+static OverlayTex s_ov[OV_N]; // over the picture: the nicknames (6), the modern HUD (3), the FPS counter, the notices, the ping, the online pause menu
 // SDL GPU has no timer queries and does not report video memory: the FPS counter leaves both out
 int present_gpu_us() { return -1; }
 int present_vram_mb() { return -1; }
@@ -377,7 +377,10 @@ bool sdl_show(SDL_GPUTexture* tex, int tex_w, int tex_h, float u0, float v0, flo
     SDL_GPUCommandBuffer* cmd = sdl_cmd();
     const FpsOverlay* hud[3] = {};
     hud_modern_overlays(ww, wh, hud);
-    const FpsOverlay* ov[OV_N] = {hud[0], hud[1], hud[2], fps_overlay(wh), notice_overlay(ww, wh), ping_overlay(ww, wh),
+    const FpsOverlay* tags[6] = {};
+    nametag_overlays(ww, wh, tags);
+    const FpsOverlay* ov[OV_N] = {tags[0], tags[1], tags[2], tags[3], tags[4], tags[5], hud[0], hud[1], hud[2],
+                                 fps_overlay(wh), notice_overlay(ww, wh), ping_overlay(ww, wh),
                                  online_pause_overlay(ww, wh)};
     for (int i = 0; i < OV_N; i++)
         if (!overlay_upload(cmd, ov[i], s_ov[i])) ov[i] = nullptr;
