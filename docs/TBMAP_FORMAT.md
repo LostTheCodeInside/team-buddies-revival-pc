@@ -28,7 +28,8 @@ my-level.tbmap                 a zip archive (stored or deflated)
 │                              format 2, all optional:
 ├── rules/<type>.bin           a battle type's own rules (mission script)
 ├── units/ST<NAME>.BIN         unit stats in place of the base map's
-└── loading.png                the battle's loading picture
+├── loading.png                the battle's loading picture
+└── music.mp3                  the battle's own music, in place of the game's track
 ```
 
 Nothing in a package runs as code: the game reads the level as one of its own, and the pictures are only drawn.
@@ -188,6 +189,7 @@ Pictures change only what is drawn, never the game's memory.
 | `rules/<type>.bin` | A battle type's own mission script (`deathmatch.bin`, `bombball.bin`, `domination.bin`, `capture.bin`; the level editor's `tb_mission.py` reads and writes them), in place of the one `battles` (or the base map) gives that type. 56 bytes to 256 KB. |
 | `units/ST<NAME>.BIN` | Unit stats (`STCOMMANDO.BIN`, `STPIG.BIN` ...): each file replaces the one of the same name in the base map's unit stats; the others stay. A name the game does not have is left out (a line in the log). At most 64 KB each. |
 | `loading.png` | The battle's loading picture, any size: scaled to 640 x 512 and shown in place of the base map's. |
+| `music.mp3` | The battle's own music: an MP3 file (any bit rate, mono or stereo, 8 to 48 kHz), played over and over in place of the game's track (`music` is then not used). A file that is not an MP3 leaves the package out; one the decoder cannot read plays the game's track (a line in the log). Older builds of the port ignore it and play `music`. |
 
 How the port does it (`runtime/cdrom.cpp`):
 
@@ -201,6 +203,10 @@ How the port does it (`runtime/cdrom.cpp`):
 - **loading.png**: made a 15-bit TIM (640 x 512, as the game's own) and given when the game loads its loading screen
   (SYS `8003C4E0`, the first 640 x 512 picture after BATTLE SELECT's START).
 - **music**: the CD emulation decodes the level's channel of `TEAMBUDG.XA` instead of the one the game asked for.
+- **music.mp3**: `runtime/mp3.cpp` (dr_mp3) decodes it; each sector of `TEAMBUDG.XA` the game would have heard
+  plays as much of the song instead, so the song keeps the stream's pace and pauses with it. It starts again from
+  the beginning when the level is read (each battle on it). The drive reads the same sectors at the same times with
+  or without it: only the sound changes, so online play does not depend on it.
 
 Like the level, all of it is served from sectors past the end of the disc while the level is picked; nothing else
 of the game changes. Online every player has the same package (its hash), so the same settings.
@@ -245,5 +251,5 @@ of the game changes. Online every player has the same package (its hash), so the
 ## Not yet
 
 Room left for later formats (a game that knows an older format leaves newer packages out rather than misreading
-them): maps bigger than 64 x 64 cells, music of the level's own (an audio file the port plays), new battle types, a
-preview picture, units placed in battles, and custom logic.
+them): maps bigger than 64 x 64 cells, new battle types, a preview picture, units placed in battles, and custom
+logic.

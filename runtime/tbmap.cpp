@@ -463,6 +463,13 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
         else if (rel == "loading.png") loading = &f.second;
+        else if (rel == "music.mp3") {   // the level's own battle music: an ID3 tag or an MPEG audio frame first
+            const std::vector<u8>& b = f.second;
+            const bool id3 = b.size() > 10 && b[0] == 'I' && b[1] == 'D' && b[2] == '3';
+            const bool frame = b.size() > 4 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0;
+            if (!id3 && !frame) { err = "music.mp3 is not an MP3 file"; return false; }
+            out.song = b;
+        }
         else if (rel.compare(0, 6, "rules/") == 0) {   // rules/deathmatch.bin ...: the battle's mission script
             const std::string t = rel.substr(6);
             const u32 mode = t == "deathmatch.bin" ? DEATHMATCH : t == "bombball.bin" ? BOMBBALL : t == "domination.bin" ? DOMINATION

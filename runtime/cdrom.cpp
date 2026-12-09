@@ -7,6 +7,7 @@
 #include "tbmap.h"
 #include "texpack.h"
 #include "files.h"
+#include "mp3.h"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -1152,6 +1153,42 @@ static void xa_output(const s16* l, const s16* r, int n, int rate) {
     for (int i = 0; i < n; i++) g_dbg_xa_peak = std::max({g_dbg_xa_peak, std::abs((int)l[i]), std::abs((int)r[i])});
 }
 
+// A custom level's own battle music (its music.mp3, tbmap.h): it plays in place of a sector of TEAMBUDG.XA, as much
+// of it as that sector would have played, so it keeps the pace of the game's stream (and pauses with it). The drive
+// reads what it reads with or without it: only the sound changes, never what the game or the other players compute.
+static Mp3 s_song;
+static u64 s_song_pack;          // the package s_song was opened for (its hash), 0 none
+static bool s_song_restart;      // the level was read again (a battle starts): the song from its start
+static double s_song_frac;       // the song's frames owed, below one
+
+// the song for the picked package k (1 + index): true when it has one and it plays
+static bool song_for(u32 k) {
+    if (const u64 h = k ? s_packs[k - 1].map.hash : 0; s_song_pack != h) {
+        s_song_pack = h;
+        s_song.close();
+        s_song_frac = 0;
+        if (k && !s_packs[k - 1].map.song.empty()) {
+            if (s_song.open(s_packs[k - 1].map.song)) plog("cd: %s: its own music (%d Hz)\n", s_packs[k - 1].map.name.c_str(), s_song.rate());
+            else plog("cd: %s: music.mp3 can't be read, the game's track plays\n", s_packs[k - 1].map.name.c_str());
+        }
+    }
+    if (s_song.is_open() && s_song_restart) { s_song.rewind(); s_song_restart = false; s_song_frac = 0; }
+    return s_song.is_open();
+}
+
+static void song_decode(const u8* raw) {
+    const u8 ci = raw[16 + 3];
+    const bool stereo = (ci & 3) == 1, eight = ((ci >> 4) & 3) == 1;
+    const int rate = ((ci >> 2) & 3) == 1 ? 18900 : 37800;
+    const int n = 18 * (eight ? 4 : 8) * 28 / (stereo ? 2 : 1);   // what xa_decode makes of the sector, per side
+    s_song_frac += (double)n * s_song.rate() / rate;
+    const size_t frames = (size_t)s_song_frac;
+    s_song_frac -= (double)frames;
+    std::vector<s16> L(frames), R(frames);
+    s_song.read(L.data(), R.data(), frames);
+    if (!s_adpcm_mute) xa_output(L.data(), R.data(), (int)frames, s_song.rate());
+}
+
 static void xa_decode(const u8* raw) {
     const u8* sub = raw + 16;
     u8 ci = sub[3];
@@ -1305,16 +1342,22 @@ static void ev_read(int) {
     (void)rt;
     if ((s_mode & 0x40) && form2 && audio) {
         u8 chan = s_filter_chan;
+        const u32 k = s_pack_pick.load(std::memory_order_relaxed);
+        const bool battle_music = k && lba >= s_music_lba && lba < s_music_lba + s_music_sectors;
         // a custom level's music (format 2): its track of the battle music's 8 channels instead of the base map's
-        if (const u32 k = s_pack_pick.load(std::memory_order_relaxed); k && s_packs[k - 1].map.music >= 0 && lba >= s_music_lba &&
-            lba < s_music_lba + s_music_sectors) {
+        if (battle_music && s_packs[k - 1].map.music >= 0) {
             chan = (u8)s_packs[k - 1].map.music;
             static u32 s_told;
             if (s_told != k) { s_told = k; plog("cd: %s: music track %u instead of %u\n", s_packs[k - 1].map.name.c_str(), chan, s_filter_chan); }
         }
-        if (!(s_mode & 0x08) || (sub[0] == s_filter_file && sub[1] == chan)) xa_decode(raw);
+        if (!(s_mode & 0x08) || (sub[0] == s_filter_file && sub[1] == chan)) {
+            if (battle_music && song_for(k)) song_decode(raw);   // its own music.mp3
+            else xa_decode(raw);
+        }
         return;
     }
+    // a sector of the picked package's level: a battle on it starts, its own music from the beginning
+    if (s_pack_pick.load(std::memory_order_relaxed) && lba >= s_pack_lba) s_song_restart = true;
     if ((s_mode & 0x08) && form2 && audio) return;
     // the drive buffers sectors until the host takes them; each INT1 hands over the next one
     int buffered = 0;
