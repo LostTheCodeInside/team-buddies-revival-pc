@@ -3,15 +3,17 @@
 // (netplay.cpp) and shows its window when the session's match begins (its first lockstep frame).
 // --control PORT: every 250 ms (and at once when it changes) the waiting room's state goes as one line of text to
 // 127.0.0.1:PORT, the launcher's socket; the launcher answers with commands: "start" (the host's START), "leave"
-// (the waiting room or the session), "emote N". Only datagrams from 127.0.0.1:PORT are read.
+// (the waiting room or the session), "emote N", "chat TEXT". Only datagrams from 127.0.0.1:PORT are read.
 // State line: "TBROOM 1 stage=N host=0|1 quick=0|1 code=ABCDE count=N me=N slots=N percent=N start=0|1
 // playing=0|1 slot=a,b,c,d,e,f ping=a,b,c,d,e,f names=a,b,c,d,e,f error=text" (error last: the rest of the line;
 // names: each player's nickname in hex, empty when it chose none).
 // The battles, once the menus have them (every 2 s): "TBMAPS 1 map:type/most,type/most;map:..." (BATTLE SELECT's maps:
 // each record's battle type as the records hold it and the most players) and "TBTEXT 1 limits=a|b|.. toys=a|b|.."
 // (the rows' words in the game's text, its language). The host's launcher answers with "battle TYPE MAP LIMIT TOYS"
-// (netplay_set_battle: it comes with START) or "battle off", and "rules RADAR STATS" (netplay_set_rules: the host's
-// rules for the match, MatchRules). When a session ends: "TBBYE 1 why". With a battle from the launcher the window waits for the
+// (netplay_set_battle: it comes with START) or "battle off", and "rules RADAR STATS REFEREE" (netplay_set_rules: the
+// host's rules for the match, MatchRules; REFEREE 1: the match server as input referee). When a session ends: "TBBYE 1 why".
+// Chat: the launcher sends "chat TEXT" (netplay_chat); what anyone says comes as "TBCHAT 1 PLAYER KIND HEX"
+// (netplay_chat_take: kind 0 typed, 1 quick chat). With a battle from the launcher the window waits for the
 // battle itself (the GAME overlay), not just the first frame of the match.
 // Between battles (a battle was played and the menus are back at BATTLE SELECT) the window hides again and the state
 // line says between=1; the host's launcher sends its next battle ("battle ...") and "next": the host's game puts it
@@ -229,6 +231,7 @@ void command(const std::string& c) {
         if (netplay_lobby().stage != LOBBY_OFF) netplay_lobby_leave(); // --exit-after-session: the game ends
         else if (!netplay_leave()) platform_request_quit();
     } else if (c.compare(0, 6, "emote ") == 0) netplay_emote(atoi(c.c_str() + 6));
+    else if (c.compare(0, 5, "chat ") == 0) netplay_chat(c.c_str() + 5);
     else if (c == "next") s_next = s_between && netplay_local_slot() == 0; // only the host's counts
     else if (c == "battle off") netplay_set_battle(BattleSetup{});
     else if (c.compare(0, 7, "battle ") == 0) {
@@ -237,9 +240,9 @@ void command(const std::string& c) {
             l >= 0 && l < 5 && y >= 0 && y < 25)
             netplay_set_battle(BattleSetup{1, (u8)t, (u8)m, (u8)l, (u8)y});
     } else if (c.compare(0, 6, "rules ") == 0) {
-        int r = 1, s = 0;
-        if (sscanf(c.c_str() + 6, "%d %d", &r, &s) == 2 && r >= 0 && r <= 2 && s >= 0 && s <= 1)
-            netplay_set_rules(MatchRules{(u8)r, (u8)s});
+        int r = 1, s = 0, f = 0; // f: the server as input referee (an older launcher sends two numbers: off)
+        if (sscanf(c.c_str() + 6, "%d %d %d", &r, &s, &f) >= 2 && r >= 0 && r <= 2 && s >= 0 && s <= 1)
+            netplay_set_rules(MatchRules{(u8)r, (u8)s, (u8)(f ? 1 : 0)});
     }
 }
 } // namespace
@@ -346,6 +349,11 @@ void launcher_link_tick() {
             sendto(s_sock, ml.data() + at, (int)(nl - at), 0, (const sockaddr*)&s_to, sizeof s_to);
             at = nl + 1;
         }
+    }
+    std::string said; // the chat, as it comes (typed and quick, this player's own too)
+    while (netplay_chat_take(said)) {
+        const std::string cl = "TBCHAT 1 " + said;
+        sendto(s_sock, cl.data(), (int)cl.size(), 0, (const sockaddr*)&s_to, sizeof s_to);
     }
     const std::string s = state_line();
     if (s == s_last && t - s_sent_ms < 250) return;

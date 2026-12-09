@@ -56,3 +56,7 @@ bool room_link_poll(RoomView& v);     // the newest state line, if any came (tru
 void room_link_send(const char* cmd); // "start", "leave", "emote N"
 void room_link_close();
 std::string room_bye();               // why the game's session ended, as it said ("": it did not)
+// the room's chat as the game passes it on (TBCHAT): who (0..5), kind (0 typed, 1 quick chat), the text (ASCII)
+struct RoomChat { int player = 0, kind = 0; std::string text; };
+const std::vector<RoomChat>& room_chat(); // oldest first, the last 50 (cleared when a game is started)
+bool room_chat_new();                     // a line came since the last call

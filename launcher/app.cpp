@@ -600,7 +600,8 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONLINE = 800, ID_ONL_QUICK, ID_ONL_PUBLIC, ID_ONL_PRIVATE, ID_ONL_JOIN, ID_ONL_CODE, ID_ONL_NAME,
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
-    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, // the host's battle and rules
+    ID_ONL_CHAT = 836, ID_ONL_SEND,                   // the room's typed chat
+    ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, ID_BT_REFEREE, // the host's battle and rules
     ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_SOLO, ID_SOLO_CPUS, ID_PICK_CLOSE, ID_BT_TILE,
     ID_ED_OPEN = 880, ID_ED_STOP, ID_ED_UPDATE, ID_ED_BAR,
     ID_MAPS_ROW = 2000, // + 4 * row: Remove, its confirmation, Play, Edit
@@ -1600,8 +1601,12 @@ static void online_tick() {
 static std::string s_rules_sent; // the "rules ..." line the game has, as s_pick_sent
 static unsigned long long s_rules_at;
 
+static std::string s_chat;       // the room's chat line being typed (printable ASCII; room_chat_box)
+static bool s_chat_on = true;    // keys go to it
 static void room_ended() {
     if (!s_room) return;
+    s_chat.clear();
+    s_chat_on = true;
     s_pick_sent.clear(); // a new room's game hears the choice again (the choice itself stays)
     s_rules_sent.clear();
     s_room = false;
@@ -1611,7 +1616,12 @@ static void room_ended() {
 }
 
 static void room_tick() {
-    if (!s_room || !room_link_poll(s_rv)) return;
+    if (!s_room) return;
+    if (!room_link_poll(s_rv)) {
+        if (room_chat_new()) plat::redraw(); // a chat line came on its own
+        return;
+    }
+    room_chat_new();
     if (s_rv.playing) plat::hide_window();      // the match's window is up
     else if (s_rv.between) plat::show_window(); // a battle is over: the next one is picked here
     if (s_rv.solo && s_rv.playing) s_solo_again = true; // when the battle ends the game ends: the room comes back
@@ -1646,6 +1656,7 @@ static void solo_go() {
     if (!port) { snack(L"The solo room needs a local port, and none could be opened."); return; }
     s_room = true;
     s_rv = RoomView();
+    s_rv.solo = true; // no chat box before its first state line
     s_solo_cpus_sent.clear();
     s_page = 3;
     start({"--solo", "--background", "--control", std::to_string(port)}, false);
@@ -1874,7 +1885,8 @@ static void pick_send(const BattleCatalog& c, int players) {
 // the host's rules to its game (MatchRules: they go with START), when they change and every 2 s
 static void rules_send(bool now = false) {
     char line[32];
-    snprintf(line, sizeof line, "rules %d %d", std::clamp(g_settings.online_radar, 0, 2), g_settings.online_stats ? 1 : 0);
+    snprintf(line, sizeof line, "rules %d %d %d", std::clamp(g_settings.online_radar, 0, 2), g_settings.online_stats ? 1 : 0,
+             g_settings.online_referee ? 1 : 0);
     if (now || s_rules_sent != line || plat::ticks_ms() - s_rules_at > 2000) {
         room_link_send(line);
         s_rules_sent = line;
@@ -1882,7 +1894,7 @@ static void rules_send(bool now = false) {
     }
 }
 
-// the second row: the host's rules for the match (online_radar, online_stats in the ini)
+// the second row: the host's rules for the match (online_radar, online_stats, online_referee in the ini)
 static void page_rules(Rc r, const RoomView& v) {
     using namespace ui;
     if (!v.host) {
@@ -1903,10 +1915,18 @@ static void page_rules(Rc r, const RoomView& v) {
     std::vector<std::wstring> stats = {L"Hidden", L"Shown"};
     int sv = g_settings.online_stats ? 1 : 0;
     if (dropdown(ID_BT_STATS, {r.x + w + gap, r.y + 20, w, 40}, stats, sv, live)) { g_settings.online_stats = sv == 1; save(); }
+    // the match server as input referee: off by default (every frame waits for it; a player ~300 ms away is dropped)
+    text(L"Server referee", {r.x + 2 * (w + gap), r.y, w, 18}, F_LABEL_SMALL, col::on_surface_variant);
+    std::vector<std::wstring> referee = {L"Off", L"On"};
+    int fv = g_settings.online_referee ? 1 : 0;
+    if (dropdown(ID_BT_REFEREE, {r.x + 2 * (w + gap), r.y + 20, w, 40}, referee, fv, live)) {
+        g_settings.online_referee = fv == 1;
+        save();
+    }
     static const wchar_t* const k_radar_sub[] = {L"No radar for anyone", L"The map and every base, not the others' buddies",
                                                  L"Everything, the others' buddies too"};
-    text(k_radar_sub[std::clamp(g_settings.online_radar, 0, 2)], {r.x + 2 * (w + gap), r.y + 20, 2 * w + gap, 40},
-         F_BODY_SMALL, col::on_surface_variant, A_LEFT, true);
+    text(g_settings.online_referee ? L"Referee on: every frame waits for the server, far players get dropped"
+                                   : k_radar_sub[std::clamp(g_settings.online_radar, 0, 2)], {r.x + 3 * (w + gap), r.y + 14, w, 46}, F_BODY_SMALL, col::on_surface_variant, A_LEFT, true);
     rules_send();
 }
 
@@ -1967,11 +1987,53 @@ static void page_battle(Rc r, const RoomView& v) {
     pick_send(c, players);
 }
 
+// The room's chat: the last lines that fit (quick chat too), and a box to type in (focused while the room shows;
+// Enter or Send says it). Names as the room has them, in their seat's colour.
+static const size_t kChatMost = 80;
+// the game passes chat on from the waiting room (its stages 3, 4 and 8) and between battles
+static bool chat_live(const RoomView& v) { return !v.solo && (v.stage == 3 || v.stage == 4 || v.stage == 8 || v.between); }
+static void chat_send() {
+    if (s_chat.empty() || !chat_live(s_rv)) return; // not now: the line stays in the box
+    room_link_send(("chat " + s_chat).c_str());
+    s_chat.clear();
+}
+static void room_chat_box(Rc r, const RoomView& v, const u32* team) {
+    using namespace ui;
+    fill(r, col::surface_high, 12);
+    const float ih = 32, lh = 18;
+    const Rc in = {r.x + 8, r.b() - ih - 8, r.w - 16 - 96, ih};
+    const auto& said = room_chat();
+    const int fit = std::max(0, (int)((in.y - 4 - (r.y + 6)) / lh));
+    if (said.empty())
+        text(L"Chat with the room: type here, Enter sends. The quick chat buttons say it too.", {r.x + 14, r.y + 6, r.w - 28, lh},
+             F_BODY_SMALL, col::on_surface_variant);
+    const int first = std::max(0, (int)said.size() - fit);
+    for (int i = first; i < (int)said.size(); i++) {
+        const RoomChat& c = said[i];
+        const float y = r.y + 6 + (i - first) * lh;
+        std::wstring who = c.player == v.me ? L"You" : !v.name[c.player].empty() ? plat::from_utf8(v.name[c.player])
+                                                     : L"Player " + std::to_wstring(c.player + 1);
+        who += L":";
+        const float ww = text_width(who, F_LABEL) + 8;
+        text(who, {r.x + 14, y, ww, lh}, F_LABEL, team[c.player % 6]);
+        text(plat::from_utf8(c.text), {r.x + 14 + ww, y, r.w - 28 - ww, lh}, F_BODY_SMALL,
+             c.kind ? col::on_surface_variant : col::on_surface);
+    }
+    if (clicked(ID_ONL_CHAT, in)) s_chat_on = true;
+    fill(in, col::surface_highest, 8);
+    if (s_chat_on) stroke(in, col::primary, 8, 2);
+    const bool typed = !s_chat.empty() || s_chat_on;
+    text(typed ? plat::from_utf8(s_chat) + (s_chat_on ? L"|" : L"") : L"Say something", {in.x + 12, in.y, in.w - 24, in.h},
+         F_BODY, typed ? col::on_surface : col::on_surface_variant);
+    if (button_tonal(ID_ONL_SEND, {in.r() + 8, in.y, 88, ih}, L"Send", 0, !s_chat.empty() && chat_live(v))) chat_send();
+}
+
 static void page_room() {
     using namespace ui;
     const float cx = content_x(), cw = content_w();
     const RoomView& v = s_rv;
-    Rc rc = {cx, 132, cw, H - kFooterH - 132 - 16};
+    const float top = v.solo ? 132 : 44; // online: no page header, so the chat fits below the buttons
+    Rc rc = {cx, top, cw, H - kFooterH - top - 16};
     fill(rc, col::surface_container, 16);
     const std::wstring kind = v.solo ? L"SOLO" : v.quick ? L"QUICK MATCH" : v.host ? L"YOUR ROOM" : L"WAITING ROOM";
     text(kind, {rc.x + 24, rc.y + 20, 300, 18}, F_LABEL_SMALL, col::tertiary);
@@ -2078,12 +2140,22 @@ static void page_room() {
         if (!s_pick_sent.empty()) room_link_send(s_pick_sent.c_str()); // the battle first: it goes with START
         room_link_send("start");
     }
-    text(v.solo ? L"The game window opens when the battle starts, and this room comes back when it ends."
-                : L"The game window opens when the match starts, and this page comes back when it ends.",
-         {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
+    if (v.solo) {
+        text(L"The game window opens when the battle starts, and this room comes back when it ends.",
+             {rc.x + 24, rc.b() - 40, rc.w - 48, 20}, F_BODY_SMALL, col::on_surface_variant);
+        return;
+    }
+    room_chat_box({rc.x + 24, by + 52, rc.w - 48, rc.b() - 16 - (by + 52)}, v, kTeam);
 }
 
 void app_char(wchar_t c) {
+    if (s_page == 3 && s_room && !s_rv.solo) { // the room's chat (the game runs in the background meanwhile)
+        if (!s_chat_on) return;
+        if (c == L'\b') { if (!s_chat.empty()) s_chat.pop_back(); }
+        else if (c >= L' ' && c <= L'~' && s_chat.size() < kChatMost && !(c == L' ' && s_chat.empty())) s_chat += (char)c;
+        plat::redraw();
+        return;
+    }
     if (s_page != 3 || s_game) return;
     if (s_name_on) { // the nickname: printable ASCII, saved as it is typed
         if (c == L'\b') { if (!s_name.empty()) s_name.pop_back(); }
@@ -2104,10 +2176,9 @@ void app_char(wchar_t c) {
 
 static void page_online() {
     using namespace ui;
-    if (s_room) { // the waiting room of the game started from here
-        plat::text_input(false);
+    if (s_room) { // the waiting room of the game started from here (online: the chat takes the keys)
+        plat::text_input(!s_rv.solo && s_chat_on);
         if (s_rv.solo) page_header(L"Solo", L"A battle of your choice against computer teams.");
-        else page_header(L"Online", L"Up to six players over the internet.");
         page_room();
         return;
     }
@@ -3465,6 +3536,11 @@ void app_activated() {
 
 void app_key_enter() {
     if (s_dlg) { app_key_nav(NK_CHOOSE); return; } // the update pop-up's focused button
+    if (s_page == 3 && s_room) { // the room: Enter says the chat line
+        if (s_chat_on && !s_rv.solo) chat_send();
+        plat::redraw();
+        return;
+    }
     if (s_page == 3) { // the ONLINE page: Enter joins the room whose code is typed
         if (!s_room && s_code.size() == 5 && s_disc.state == 1 && !g_settings.match_server.empty()) online_go({"--code", s_code});
         return;
