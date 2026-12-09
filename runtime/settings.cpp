@@ -123,6 +123,8 @@ void settings_load(const std::string& path) {
     B("true_color", s.true_color);
     if (kv.count("cpu_cycles_per_instruction")) s.cpu_cpi = atof(kv["cpu_cycles_per_instruction"].c_str());
     I("volume", s.volume);
+    I("music_volume", s.music_volume);
+    I("effects_volume", s.effects_volume);
     B("smooth_sound", s.smooth_sound);
     int ini_version = 1; // no ini_version: from before 2
     I("ini_version", ini_version);
@@ -170,6 +172,8 @@ void settings_load(const std::string& path) {
     s.window_w = std::clamp(s.window_w, 320, 16384);
     s.window_h = std::clamp(s.window_h, 240, 16384);
     s.volume = std::clamp(s.volume, 0, 200);
+    s.music_volume = std::clamp(s.music_volume, 0, 100);
+    s.effects_volume = std::clamp(s.effects_volume, 0, 100);
     s.hud_scale = std::clamp(s.hud_scale, 50, 100);
     s.xbr_cache_mb = std::clamp(s.xbr_cache_mb, 0, 1024);
     s.ai_disk_cache_mb = std::clamp(s.ai_disk_cache_mb, -1, 1 << 20);   // -1: no limit
@@ -261,6 +265,9 @@ bool settings_save(const std::string& path) {
         f << "cpu_cycles_per_instruction = " << s.cpu_cpi << "\n";
         f << "; volume in percent, 0-200: above 100 is louder than the original\n";
         f << "volume = " << s.volume << "\n";
+        f << "; online: the music and the sound effects, in percent of volume, 0-100 (also in the battle's menu)\n";
+        f << "music_volume = " << s.music_volume << "\n";
+        f << "effects_volume = " << s.effects_volume << "\n";
         f << "; smoother sound: cubic interpolation of the game's samples (what you hear only; the game runs the same)\n";
         f << "smooth_sound = " << b(s.smooth_sound) << "\n";
         f << "; emulate a multitap on port 1 for 4 players\n";

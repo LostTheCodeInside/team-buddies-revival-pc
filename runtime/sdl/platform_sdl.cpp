@@ -56,6 +56,17 @@ bool plat_key(int k) {
     return st && k >= 0 && k < KEY_COUNT && s_scan[k] != SDL_SCANCODE_UNKNOWN && st[s_scan[k]];
 }
 
+bool plat_mouse(int& x, int& y, bool& left) {
+    if (!s_window || !s_focus || SDL_GetMouseFocus() != s_window) return false;
+    float fx = 0, fy = 0;
+    const SDL_MouseButtonFlags b = SDL_GetMouseState(&fx, &fy); // in the window's points
+    const float d = SDL_GetWindowPixelDensity(s_window);
+    x = (int)(fx * d);
+    y = (int)(fy * d);
+    left = (b & SDL_BUTTON_LMASK) != 0;
+    return true;
+}
+
 static int s_full_mode = DISPLAY_BORDERLESS; // what F11 switches to: borderless or exclusive (the ini's choice)
 
 static void set_fullscreen(bool on) {
