@@ -326,6 +326,10 @@ bool hud_modern_on();
 // timer, now drawn by hud_modern.cpp (the caller leaves its primitives out); with hud_style = original it only notes
 // that the battle HUD is there (hud_battle)
 bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+// build_hud.cpp: a HUD primitive textured there is the game's build icon (left of the pods, top right), which the
+// build boxes replace while they are shown (gpu.cpp leaves it out); where it was drawn, fractions of the picture
+bool build_hud_game_icon(u16 texpage, u16 clut, int u0, int v0);
+void build_hud_anchor(float x0, float y0, float y1);
 // the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
 // gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it
 bool hud_modern_margin(int area_w, int area_h, float& mx, float& my);

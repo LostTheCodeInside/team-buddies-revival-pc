@@ -469,7 +469,7 @@ def tables():
     # the runtime's literals
     rows = []
     pat = re.compile(r"0x(80[0-9A-Fa-f]{6})u?")
-    for rel in ["six.cpp", "online_menu.cpp", "online_view.cpp", "netplay.cpp", "cdrom.cpp", "cpu.cpp"]:
+    for rel in ["six.cpp", "online_menu.cpp", "online_view.cpp", "netplay.cpp", "cdrom.cpp", "cpu.cpp", "build_hud.cpp"]:
         for ln, line in enumerate(open(f"{root}/runtime/{rel}"), 1):
             codepart = line.split("//")[0]
             for mm in pat.finditer(codepart):

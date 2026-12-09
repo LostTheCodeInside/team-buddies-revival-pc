@@ -419,6 +419,14 @@ void menu_step(u16 now, u16 edge, bool have_mouse, int mx, int my, bool click, b
 
 } // namespace
 
+bool online_pause_open() { return s_open; }
+// the MENU button is drawn and the pointer is on it (window pixels)
+bool menu_button_under(int x, int y) {
+    const Rect b = button_rect();
+    return current_mode() != M_NONE && !s_open && b.w > 0 && b.in(x, y);
+}
+bool hud_mouse(int& x, int& y, bool& left) { return scripted_mouse(x, y, left) || plat_mouse(x, y, left); }
+
 // the battle runs online (from the game's own state: the same on every machine at the same frame)
 bool online_battle_running() {
     return netplay_active() && !netplay_warping() && mem_read32(BATTLE_STATE) == 1 &&

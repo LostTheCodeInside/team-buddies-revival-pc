@@ -189,6 +189,13 @@ seconds.
 - Battle Hill with 3 or more teams has its bases further apart than the original, which was made for 2.
   With 2 teams it is the original map.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
+- The two boxes at the top right, left of your team's pods (where the game shows its build icon), give your team its
+  build instructions with the mouse, as L2 does on the pad. The right one shows the game's picture of what the team
+  builds now (a crate when nothing); a click opens a row of every picture the map has, and a click on one taps L2
+  for you until the team is on it. The left one is the game's free build globe (L2 held), dimmed under a "no" sign
+  while free build is off; a click turns it on or off. Turning it on leaves nothing chosen and turning it off picks
+  the first item, as the pad does. Pressing L2 yourself cancels the taps still to come. While the battle's menu is
+  open the boxes are hidden and the game's own icon shows.
 - Over the buddy each player steers, everyone sees that player's nickname (your own in yellow).
 - START (or the MENU button above health and ammo) in a battle does not pause the game: it opens the menu only on
   your screen (CONTINUE, EFFECTS and MUSIC for your PC's sound, LEAVE MATCH) and the battle goes on for everyone,
