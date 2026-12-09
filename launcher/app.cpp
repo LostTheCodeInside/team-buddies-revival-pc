@@ -2011,14 +2011,14 @@ static void page_room() {
         const int cpus = s_solo_cpus ? s_solo_cpus : 3;
         const float sw = (rc.w - 48 - 3 * 10) / 4;
         for (int k = 0; k < 4; k++) {
-            Rc st = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 96};
+            Rc st = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 64}; // as tall as a room's seats: BATTLE starts below
             const bool on = k <= cpus;
             fill(st, on ? col::surface_high : col::surface_low, 12);
             if (on) fill({st.x, st.y, 6, st.h}, kTeam[k], 3);
-            text(k == 0 ? L"You" : on ? L"Computer" : L"Empty", {st.x + 16, st.y + 12, st.w - 24, 20}, F_LABEL,
+            text(k == 0 ? L"You" : on ? L"Computer" : L"Empty", {st.x + 16, st.y + 10, st.w - 24, 20}, F_LABEL,
                  on ? col::on_surface : col::on_surface_variant);
             text(k == 0 ? L"Player 1" : on && !s_solo_cpus ? L"If the map holds it" : on ? L"Full strength" : L"",
-                 {st.x + 16, st.y + 38, st.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
+                 {st.x + 16, st.y + 34, st.w - 24, 20}, F_BODY_SMALL, col::on_surface_variant);
         }
     }
     const int seats = std::clamp(v.slots, 2, 6);
