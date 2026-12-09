@@ -69,7 +69,7 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `check_updates` | `true` / `false`: the launcher asks GitHub for a newer release when it opens; "Update now" installs a signed one and keeps settings and saves |
 | `discord_presence` | `true` / `false`: Discord shows that you're playing and where (menus, story map, battle, a movie); needs the Discord app running on the same PC |
 | `button_icons` | `auto` (prompts follow the device used last), `playstation`, `xbox`, `keyboard` |
-| `key_<button>`, `pad_<button>` | what presses each PlayStation button (`up`, `down`, `left`, `right`, `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`, `l3`, `r3`) and `fast_forward`: `key_` takes up to two keys, comma-separated (`Z`, `Space`, `Page Down`, `Num 5`, `Left Shift`, ...; `none` = no key), `pad_` one controller button (`south`, `east`, `west`, `north`, `back`, `start`, `left_shoulder`, `right_trigger`, `dpad_up`, ...; `none`). A value the game doesn't know keeps the default. The launcher's Buttons tab (Settings) sets all but `fast_forward` |
+| `key_<button>`, `pad_<button>` | what presses each PlayStation button (`up`, `down`, `left`, `right`, `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`, `l3`, `r3`) and `fast_forward`: `key_` takes up to two keys, comma-separated (`Z`, `Space`, `Escape`, `Page Down`, `Num 5`, `Left Shift`, ...; the mouse: `Mouse Left`, `Mouse Right`, `Mouse Middle`, `Mouse 4`, `Mouse 5`, `Wheel`, `Wheel Up`, `Wheel Down`; `none` = no key), `pad_` one controller button (`south`, `east`, `west`, `north`, `back`, `start`, `left_shoulder`, `right_trigger`, `dpad_up`, ...; `none`). A value the game doesn't know keeps the default. The launcher's Buttons tab (Settings) sets all but `fast_forward` |
 | `online_address`, `online_port` | last host joined and UDP port (ONLINE menu, F9 dialog) |
 | `nickname` | the name the other online players see (up to 15 characters; empty = Player N) |
 | `online_radar` | a room you host: `bases` (default: the map, every team's base and your own buddies, not the other players'), `all` (everything the game draws on it) or `off` (no radar for anyone) |
@@ -79,11 +79,31 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 
 ## Controls
 
-Keyboard (player 1), by default: arrows = D-pad, Z = ✕, X = ○, A = □, S = △, Q/W = L1/R1, E/R = L2/R2,
-Enter = Start, Backspace or Right Shift = Select, hold Tab = fast-forward. Every PlayStation button, on the keyboard
-and on controllers, can be moved in the launcher (Settings, Buttons: click a key slot and press the new key;
-Reset tab restores the defaults) or with `key_*` / `pad_*` in `teambuddies.ini`, fast-forward only there
-(`key_fast_forward`, `pad_fast_forward`); button prompts show the keys you chose.
+Keyboard and mouse (player 1), by default (*Modern* keys):
+
+| In a battle | PlayStation | Keys | Mouse |
+|---|---|---|---|
+| Move | D-pad | W A S D, arrows | |
+| Fire, pick up, drop or throw a crate | □ | F | left button |
+| Lock on a target (twice: centre a tank's turret) | R1 | Left Shift | right button |
+| Jump | ✕ | Space | |
+| Switch buddy | △ | Q | wheel |
+| Action, taunt (multiplayer) | ○ | E | |
+| Give orders | L1 | R | middle button |
+| Build: tap = what to build, hold = the team builds by itself | L2 | B | back side button |
+| Binoculars | R2 | V | forward side button |
+| Rotate the view | Select | C | |
+| Pause | Start | Esc, Enter | |
+| Fast-forward (held, offline) | | Tab | |
+
+In menus WASD or the arrows move, and the prompts show the key that chooses. The mouse buttons count only over the game's
+picture; each notch of the wheel is one press. *Classic* keys, the ones the game had first: arrows = D-pad, Z = ✕,
+X = ○, A = □, S = △, Q/W = L1/R1, E/R = L2/R2, Enter = Start, Backspace or Right Shift = Select. The launcher's
+Settings, Buttons tab switches between the two and moves any PlayStation button, on the keyboard, the mouse and
+controllers (click a key slot, then press the new key or click the slot with the mouse button; Reset tab restores
+the defaults); so do `key_*` / `pad_*` in `teambuddies.ini`, fast-forward only there (`key_fast_forward`,
+`pad_fast_forward`). A `teambuddies.ini` from before keeps its keys until you pick *Modern*. Button prompts show
+the keys you chose. The launcher's Play page lists them too.
 Controllers (Xbox, DualShock 4, DualSense, Switch Pro and other SDL-supported pads,
 hot-pluggable) are players 1–4; the first shares player 1 with the keyboard. Button prompts in menus switch
 between PlayStation, Xbox and keyboard glyphs to match the device you last used.

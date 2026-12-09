@@ -88,8 +88,11 @@ void app_key_enter();
 enum NavKey { NK_NEXT, NK_PREV, NK_LEFT, NK_RIGHT, NK_UP, NK_DOWN, NK_PAGE_UP, NK_PAGE_DOWN, NK_CHOOSE, NK_BACK };
 bool app_key_nav(int key);
 // a key went down (key_info() index, -1 = not one keys.h knows; escape = Esc): true if the Buttons tab was waiting
-// for it, and nothing else may take it
+// for it, and nothing else may take it (Esc is a key it takes too)
 bool app_key_capture(int key, bool escape);
+// a mouse button other than the left one went down, or the wheel turned (m as key_mouse gives it: 2-5, 6 = the
+// wheel): true if the Buttons tab was waiting for a key and took it
+bool app_mouse_capture(int m);
 bool app_can_close();
 void app_disc_chosen(const std::wstring& path);
 void app_map_chosen(const std::wstring& path); // the Maps page's Add from file

@@ -11,14 +11,17 @@ const int BIND_KEYS = 2; // keys per action
 
 struct BindActionInfo {
     const char* ini;      // key_<ini> / pad_<ini>
-    const wchar_t* name;  // for the launcher
+    const wchar_t* name;  // the PlayStation button
+    const wchar_t* does;  // what it does in a battle, for the launcher
 };
 inline const BindActionInfo& bind_action(int a) {
     static const BindActionInfo k[BA_COUNT] = {
-        {"up", L"Up"}, {"down", L"Down"}, {"left", L"Left"}, {"right", L"Right"}, {"cross", L"Cross"},
-        {"circle", L"Circle"}, {"square", L"Square"}, {"triangle", L"Triangle"}, {"l1", L"L1"}, {"r1", L"R1"},
-        {"l2", L"L2"}, {"r2", L"R2"}, {"start", L"Start"}, {"select", L"Select"}, {"l3", L"L3"}, {"r3", L"R3"},
-        {"fast_forward", L"Fast-forward"}};
+        {"up", L"Up", L"Move up"}, {"down", L"Down", L"Move down"}, {"left", L"Left", L"Move left"},
+        {"right", L"Right", L"Move right"}, {"cross", L"Cross", L"Jump"}, {"circle", L"Circle", L"Action, taunt"},
+        {"square", L"Square", L"Fire, pick up"}, {"triangle", L"Triangle", L"Next buddy"},
+        {"l1", L"L1", L"Give orders"}, {"r1", L"R1", L"Lock on"}, {"l2", L"L2", L"Build"},
+        {"r2", L"R2", L"Binoculars"}, {"start", L"Start", L"Pause"}, {"select", L"Select", L"Rotate view"},
+        {"l3", L"L3", L"L3"}, {"r3", L"R3", L"R3"}, {"fast_forward", L"Fast-forward", L"Fast-forward"}};
     return k[a];
 }
 
@@ -29,6 +32,7 @@ struct KeyInfo {
     unsigned short vk; // Windows virtual-key code
 };
 const unsigned SDLK_SC = 0x40000000u; // SDL keycodes of keys without a character: their scancode with this bit
+const unsigned MOUSE_KEY = 0x7E000000u; // in place of an SDL keycode: a mouse button (SDL's 1-5) or the wheel (6-8)
 inline constexpr KeyInfo k_keys[] = {
     {"A", "A", 'a', 'A'}, {"B", "B", 'b', 'B'}, {"C", "C", 'c', 'C'}, {"D", "D", 'd', 'D'}, {"E", "E", 'e', 'E'},
     {"F", "F", 'f', 'F'}, {"G", "G", 'g', 'G'}, {"H", "H", 'h', 'H'}, {"I", "I", 'i', 'I'}, {"J", "J", 'j', 'J'},
@@ -58,7 +62,12 @@ inline constexpr KeyInfo k_keys[] = {
     {"Minus", "-", '-', 0xBD}, {"Equals", "=", '=', 0xBB}, {"Backquote", "`", '`', 0xC0},
     {"Backslash", "\\", '\\', 0xDC}, {"Caps Lock", "CAPS", SDLK_SC | 57, 0x14}, {"Pause", "PAUSE", SDLK_SC | 72, 0x13},
     {"Menu", "MENU", SDLK_SC | 101, 0x5D}, {"Scroll Lock", "SCRL", SDLK_SC | 71, 0x91},
-    {"Num Lock", "NUM", SDLK_SC | 83, 0x90}, {"Print Screen", "PRTSC", SDLK_SC | 70, 0x2C}};
+    {"Num Lock", "NUM", SDLK_SC | 83, 0x90}, {"Print Screen", "PRTSC", SDLK_SC | 70, 0x2C},
+    {"Escape", "ESC", 0x1B, 0x1B},
+    {"Mouse Left", "LMB", MOUSE_KEY | 1, 0x01}, {"Mouse Middle", "MMB", MOUSE_KEY | 2, 0x04},
+    {"Mouse Right", "RMB", MOUSE_KEY | 3, 0x02}, {"Mouse 4", "MB4", MOUSE_KEY | 4, 0x05},
+    {"Mouse 5", "MB5", MOUSE_KEY | 5, 0x06}, {"Wheel", "WHEEL", MOUSE_KEY | 6, 0},
+    {"Wheel Up", "WHLUP", MOUSE_KEY | 7, 0}, {"Wheel Down", "WHLDN", MOUSE_KEY | 8, 0}};
 const int KEY_COUNT = (int)(sizeof k_keys / sizeof k_keys[0]);
 inline const KeyInfo& key_info(int k) { return k_keys[k]; }
 // the key named s (any case), -1 if none
@@ -71,6 +80,16 @@ inline int key_by_name(const char* s) {
     }
     return -1;
 }
+// the mouse: 1-5 its buttons (SDL's numbers: left, middle, right, back, forward), 6 the wheel either way, 7 up,
+// 8 down; 0 for a key
+inline int key_mouse(int k) {
+    return k >= 0 && k < KEY_COUNT && (key_info(k).sdl & 0xFF000000u) == MOUSE_KEY ? (int)(key_info(k).sdl & 0xFF) : 0;
+}
+inline int key_by_mouse(int m) { // m as key_mouse gives it, -1 if none
+    for (int k = 0; k < KEY_COUNT; k++)
+        if (key_mouse(k) == m) return k;
+    return -1;
+}
 inline int key_by_sdl(unsigned code) {
     for (int k = 0; k < KEY_COUNT; k++)
         if (key_info(k).sdl == code) return k;
@@ -78,7 +97,7 @@ inline int key_by_sdl(unsigned code) {
 }
 inline int key_by_vk(unsigned vk) {
     for (int k = 0; k < KEY_COUNT; k++)
-        if (key_info(k).vk == vk) return k;
+        if (key_info(k).vk == vk && !key_mouse(k)) return k;
     return -1;
 }
 
@@ -100,17 +119,27 @@ inline const PadInfo& pad_info(int p) {
     return t[p];
 }
 
-// the defaults: the keys and buttons the game has always used
-inline void bind_defaults(int (&keys)[BA_COUNT][BIND_KEYS], int (&pad)[BA_COUNT]) {
-    static const char* const k[BA_COUNT][BIND_KEYS] = {
+// the keys of each action: Modern (the defaults: WASD and the mouse, as PC games have them) and Classic (the keys the
+// game had first, close to the pad's layout); the controller's buttons are the same for both
+inline void bind_keys_preset(int (&keys)[BA_COUNT][BIND_KEYS], bool classic) {
+    static const char* const modern[BA_COUNT][BIND_KEYS] = {
+        {"W", "Up"}, {"S", "Down"}, {"A", "Left"}, {"D", "Right"}, {"Space", nullptr}, {"E", nullptr},
+        {"F", "Mouse Left"}, {"Q", "Wheel"}, {"R", "Mouse Middle"}, {"Left Shift", "Mouse Right"}, {"B", "Mouse 4"},
+        {"V", "Mouse 5"}, {"Escape", "Enter"}, {"C", nullptr}, {nullptr, nullptr}, {nullptr, nullptr}, {"Tab", nullptr}};
+    static const char* const old[BA_COUNT][BIND_KEYS] = {
         {"Up", nullptr}, {"Down", nullptr}, {"Left", nullptr}, {"Right", nullptr}, {"Z", nullptr}, {"X", nullptr},
         {"A", nullptr}, {"S", nullptr}, {"Q", nullptr}, {"W", nullptr}, {"E", nullptr}, {"R", nullptr},
         {"Enter", nullptr}, {"Backspace", "Right Shift"}, {nullptr, nullptr}, {nullptr, nullptr}, {"Tab", nullptr}};
+    const auto& k = classic ? old : modern;
+    for (int a = 0; a < BA_COUNT; a++)
+        for (int i = 0; i < BIND_KEYS; i++) keys[a][i] = k[a][i] ? key_by_name(k[a][i]) : -1;
+}
+
+// the defaults: the Modern keys and the controller buttons the game has always used
+inline void bind_defaults(int (&keys)[BA_COUNT][BIND_KEYS], int (&pad)[BA_COUNT]) {
     static const int p[BA_COUNT] = {PI_DPAD_UP, PI_DPAD_DOWN, PI_DPAD_LEFT, PI_DPAD_RIGHT, PI_SOUTH, PI_EAST, PI_WEST,
                                     PI_NORTH, PI_LEFT_SHOULDER, PI_RIGHT_SHOULDER, PI_LEFT_TRIGGER, PI_RIGHT_TRIGGER,
                                     PI_START, PI_BACK, PI_LEFT_STICK, PI_RIGHT_STICK, -1};
-    for (int a = 0; a < BA_COUNT; a++) {
-        for (int i = 0; i < BIND_KEYS; i++) keys[a][i] = k[a][i] ? key_by_name(k[a][i]) : -1;
-        pad[a] = p[a];
-    }
+    bind_keys_preset(keys, false);
+    for (int a = 0; a < BA_COUNT; a++) pad[a] = p[a];
 }

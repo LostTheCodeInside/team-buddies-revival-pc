@@ -36,6 +36,7 @@
 - build.bat also builds the European disc's game (TeamBuddiesEU).
 - Online: the server's input referee is off by default; the host can turn it on (online_referee).
 - Online: START pauses only your own screen; the battle goes on for the others (PROTO 27).
+- Keyboard and mouse: Modern controls (WASD + mouse) by default; Classic preset in the launcher.
 
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.

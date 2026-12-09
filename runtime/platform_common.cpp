@@ -623,8 +623,29 @@ u16 bind_bit(int a) {
                                    PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_START, PAD_SELECT, PAD_L3, PAD_R3};
     return a >= 0 && a < BA_FAST ? b[a] : 0;
 }
+// the wheel: each notch holds its key down for a few frames, then lets it go as long, so the game sees one press
+// per notch; a quick spin queues at most WHEEL_QUEUE of them. [0] up, [1] down.
+static const int WHEEL_DOWN_FRAMES = 4, WHEEL_QUEUE = 2;
+static int s_wheel_queued[2], s_wheel_left[2];
+void platform_mouse_wheel(int notches) {
+    if (notches == 0 || !plat_focused()) return;
+    int& q = s_wheel_queued[notches > 0 ? 0 : 1];
+    q = std::min(WHEEL_QUEUE, q + (notches > 0 ? notches : -notches));
+}
+static void wheel_tick() {
+    for (int d = 0; d < 2; d++) {
+        if (s_wheel_left[d] > 0) s_wheel_left[d]--;
+        else if (s_wheel_queued[d] > 0) { s_wheel_queued[d]--; s_wheel_left[d] = 2 * WHEEL_DOWN_FRAMES; }
+    }
+}
+static bool wheel_held(int d) { return s_wheel_left[d] > WHEEL_DOWN_FRAMES; }
+
 bool bind_key_held(int a) {
-    for (int k : g_settings.bind.key[a]) if (k >= 0 && plat_key(k)) return true;
+    for (int k : g_settings.bind.key[a]) {
+        const int m = key_mouse(k);
+        if (m == 6 ? wheel_held(0) || wheel_held(1) : m == 7 ? wheel_held(0) : m == 8 ? wheel_held(1) : k >= 0 && plat_key(k))
+            return true;
+    }
     return false;
 }
 
@@ -634,6 +655,7 @@ void poll_input() {
     for (int p = 0; p < 8; p++) { g_pads[p].buttons = 0; g_pads[p].connected = false; g_pads[p].lx = g_pads[p].ly = g_pads[p].rx = g_pads[p].ry = 0x80; }
     g_pads[0].connected = true; // keyboard is always player 1
     const bool focus = plat_focused();
+    wheel_tick();
     if (focus && !online_menu_typing()) { // typing a host address: the letters are not buttons
         for (int a = 0; a < BA_FAST; a++) if (bind_key_held(a)) g_pads[0].buttons |= bind_bit(a);
     }
