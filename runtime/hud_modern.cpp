@@ -313,8 +313,8 @@ bool hud_modern_margin(int area_w, int area_h, float& mx, float& my) {
 // a heart with the health of the buddy it steers and a pod with how many of its team's buddies are in the battle (for
 // the other players only when the host's rules say so: netplay_rules().stats), and its ping (green, yellow, red as it grows; orange while this machine waits for its input; "OUT" once it left). Names and
 // numbers in the pixel font at half the HUD numbers' size, icons 16 x 16 at the HUD icons' pixel. Every machine runs the whole
-// match, so the teams and the units are in its own RAM: the view's player (links, +8) steers a unit (+0) whose
-// health is u16 +176 and whose team is +792; a team has its colour at +0 and its buddies in the battle at +84. It takes
+// match, so the teams and the units are in its own RAM: the view's player (links, +8) has the health the HUD shows as
+// u16 +0x68 and steers a unit (+0) whose team is +792 (the unit's own +176 stays at its full health); a team has its colour at +0 and its buddies in the battle at +84. It takes
 // the place of the ping chip (fps_counter.cpp). TB_HUD_PLAYERS (tests, offline): "Mattia*:34,Luca:118:8:60:3,
 // Ada!:0:2:0:0" (name, * this machine, ! out; ping under 0 not known; team colour, health, buddies, else the match's
 // player in that place) stands in.
@@ -331,7 +331,7 @@ struct Row {
     int colour = -1, health = -1, buddies = -1;
 };
 
-inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80200000u; }
+inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80000000u + RAM_BYTES; }
 u32 links() { return g_six ? 0x8000B000u : ra(0x800BB37Cu); } // per view 12 bytes: view, camera, player (online_view.cpp)
 
 // the team colours (team +0: 0 blue, 1 brown, 2 green, 3 grey, 4 orange, 5 pink, 6 purple, 7 red, 8 yellow), as the
@@ -374,7 +374,7 @@ static void read_team(int k, Row& r) {
     r.known = true;
     r.colour = (int)(mem_read32(team) & 15);
     r.buddies = (int)mem_read32(team + 84);
-    r.health = in_ram(u) ? std::max(0, (int)(s16)mem_read16(u + 176)) : 0;
+    r.health = in_ram(pl) ? std::max(0, (int)(s16)mem_read16(pl + 0x68)) : 0; // the HUD's own number
 }
 
 static std::vector<Row> rows_now() {
