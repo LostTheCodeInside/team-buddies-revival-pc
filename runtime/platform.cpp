@@ -1093,7 +1093,7 @@ void platform_start_watchdog() {
     if (const char* w = getenv("TB_WATCH")) {
         unsigned lo = 0, len = 4;
         sscanf(w, "%x:%x", &lo, &len);
-        g_watch_lo = lo & 0x1FFFFF;
+        g_watch_lo = lo & RAM_MASK;
         g_watch_len = len;
         plog("watching writes to %06X..%06X\n", g_watch_lo, g_watch_lo + g_watch_len);
     }

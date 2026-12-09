@@ -49,6 +49,7 @@ static std::mutex s_chosen_mutex;
 static std::string s_chosen;       // the file picked (s_ev_disc), "" if the dialog failed (then s_dialog_error)
 static std::string s_dialog_error;
 static std::atomic<bool> s_dialog_open{false};
+static std::atomic<int> s_dialog_kind{0};   // what the dialog picks: 0 the disc, 1 a custom level (.tbmap)
 static int s_lock = -1;            // single instance: a flock held while running
 struct Timer { int ms; unsigned long long next; };
 static std::map<int, Timer> s_timers;
@@ -228,12 +229,27 @@ void choose_disc() {
     // only .cue files can be picked: the game opens the .cue, which lists the disc's track files (.bin)
     static const SDL_DialogFileFilter filters[] = {{"Team Buddies disc image, the .cue file (*.cue)", "cue"}};
     if (s_dialog_open.exchange(true)) return; // one at a time
+    s_dialog_kind = 0;
     static SDL_PropertiesID props;
     if (!props) {
         props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
         SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
         SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Choose the .cue file of your Team Buddies disc (USA or Europe)");
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_window);
+    SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, dialog_done, nullptr, props);
+}
+void choose_map() {
+    static const SDL_DialogFileFilter filters[] = {{"Team Buddies custom level (*.tbmap)", "tbmap"}};
+    if (s_dialog_open.exchange(true)) return;
+    s_dialog_kind = 1;
+    static SDL_PropertiesID props;
+    if (!props) {
+        props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Add a custom level (.tbmap)");
     }
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_window);
     SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, dialog_done, nullptr, props);
@@ -372,7 +388,12 @@ static void handle(const SDL_Event& e) {
                 path = s_chosen;
                 error = s_dialog_error;
             }
-            if (!path.empty()) app_disc_chosen(plat::from_utf8(path));
+            if (!path.empty() && s_dialog_kind == 1) app_map_chosen(plat::from_utf8(path));
+            else if (!path.empty()) app_disc_chosen(plat::from_utf8(path));
+            else if (s_dialog_kind == 1)
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Team Buddies",
+                                         ("No file chooser could be opened (" + error + "). Put the .tbmap file in the "
+                                          "maps folder next to the game instead (Open folder).").c_str(), s_window);
             else
 #ifdef __APPLE__
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Team Buddies",

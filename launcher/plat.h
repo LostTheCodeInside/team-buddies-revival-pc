@@ -47,6 +47,7 @@ void screen_modes(int& desk_w, int& desk_h, std::vector<std::pair<int, int>>& si
 void open_folder(const std::wstring& dir);
 void open_url(const std::wstring& url);
 void choose_disc();             // a file dialog: app_disc_chosen(path) once one is picked
+void choose_map();              // the same for a custom level (.tbmap): app_map_chosen(path)
 // app_game_exited(code) once it ends. args: the game's command line after its name (the ONLINE page's --code ABCDE,
 // --background ...). hide: the launcher hides at once (the ONLINE page's background game: when its match begins,
 // hide_window)
@@ -84,6 +85,7 @@ bool app_key_nav(int key);
 bool app_key_capture(int key, bool escape);
 bool app_can_close();
 void app_disc_chosen(const std::wstring& path);
+void app_map_chosen(const std::wstring& path); // the Maps page's Add from file
 void app_char(wchar_t c);  // a typed character while plat::text_input is on; L'\b' = Backspace
 void app_shots(const std::wstring& dir); // test harness: every page to PNGs
 void app_shutdown();

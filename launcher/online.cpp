@@ -216,6 +216,14 @@ void take_maps(const std::string& body) {
     }
 }
 
+void take_packs(const std::string& body) {
+    s_cat.custom.clear();
+    for (const std::string& e : split(body, '|')) {
+        const size_t eq = e.find('=');
+        if (eq != std::string::npos) s_cat.custom.push_back({atoi(e.c_str()), word(e.substr(eq + 1))});
+    }
+}
+
 void take_text(const std::string& body) {
     for (const std::string& part : split(body, ' ')) {
         const size_t eq = part.find('=');
@@ -287,6 +295,7 @@ bool room_link_poll(RoomView& v) {
         buf[n] = 0;
         if (strncmp(buf, "TBMAPS 1 ", 9) == 0) { take_maps(buf + 9); continue; }
         if (strncmp(buf, "TBTEXT 1 ", 9) == 0) { take_text(buf + 9); continue; }
+        if (strncmp(buf, "TBPACKS 1 ", 10) == 0) { take_packs(buf + 10); continue; }
         if (strncmp(buf, "TBROOM 1 ", 9) != 0) continue;
         line = buf;
         s_game = from;

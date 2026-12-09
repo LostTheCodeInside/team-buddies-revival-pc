@@ -9,6 +9,7 @@
 #endif
 #include "ai_upscale.h"
 #include "psx.h"
+#include "texpack.h"
 #include <fstream>
 #include <sstream>
 #include <map>
@@ -160,6 +161,7 @@ int main(int argc, char** argv) {
     cd_init();
     bios_init();
     cards_open_own();
+    texpack::init(g_base_dir);   // texture pictures: textures/ next to the game
 
     if (!cd_open(g_settings.disc)) fatal("Cannot open the disc image:\n%s", g_settings.disc.c_str());
     // the disc must carry the executable this build was recompiled from (SYSTEM.CNF: BOOT=cdrom:\SLUS_008.69;1)

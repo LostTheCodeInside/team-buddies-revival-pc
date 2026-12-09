@@ -1,35 +1,35 @@
 // bios.cpp - high level replacement for the PlayStation kernel (no BIOS ROM needed).
 #include "psx.h"
+#include "region.h"
 #include <cstdlib>
 #include <cctype>
 #include <cstdarg>
 #include <deque>
 #include <algorithm>
 
-static inline u32 rd32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
-static inline void wr32(u32 a, u32 v) { memcpy(g_ram + (a & 0x1FFFFC), &v, 4); }
-static inline u8* ptr(u32 a) { return g_ram + (a & 0x1FFFFF); }
+static inline u32 rd32(u32 a) { u32 v; memcpy(&v, g_ram + (a & RAM_MASK & ~3u), 4); return v; }
+static inline void wr32(u32 a, u32 v) { memcpy(g_ram + (a & RAM_MASK & ~3u), &v, 4); }
+static inline u8* ptr(u32 a) { return g_ram + (a & RAM_MASK); }
 // memory calls with lengths from the game: a range past the top of RAM goes on at its start (RAM addresses wrap),
 // at most the whole RAM, never past g_ram
-static const u32 RAM_BYTES = 0x200000;
-static bool ram_flat(u32 a, u32 n) { return (u64)(a & 0x1FFFFF) + n <= RAM_BYTES; }
+static bool ram_flat(u32 a, u32 n) { return (u64)(a & RAM_MASK) + n <= RAM_BYTES; }
 static void ram_get(void* dst, u32 a, u32 n) {
     for (u8* d = (u8*)dst; n;) {
-        const u32 o = a & 0x1FFFFF, k = std::min(n, RAM_BYTES - o);
+        const u32 o = a & RAM_MASK, k = std::min(n, RAM_BYTES - o);
         memcpy(d, g_ram + o, k);
         d += k; a += k; n -= k;
     }
 }
 static void ram_put(u32 a, const void* src, u32 n) {
     for (const u8* s = (const u8*)src; n;) {
-        const u32 o = a & 0x1FFFFF, k = std::min(n, RAM_BYTES - o);
+        const u32 o = a & RAM_MASK, k = std::min(n, RAM_BYTES - o);
         memcpy(g_ram + o, s, k);
         s += k; a += k; n -= k;
     }
 }
 static void ram_fill(u32 a, int v, u32 n) {
     for (n = std::min(n, RAM_BYTES); n;) {
-        const u32 o = a & 0x1FFFFF, k = std::min(n, RAM_BYTES - o);
+        const u32 o = a & RAM_MASK, k = std::min(n, RAM_BYTES - o);
         memset(g_ram + o, v, k);
         a += k; n -= k;
     }
@@ -484,6 +484,8 @@ void bios_init() {
     for (u32 i = 0; i < 0x20; i++) wr32(0x80000674 + i * 4, 0x80001800 + i * 4);
 }
 
+static const u32 RAM_SIZE_WORD = ra(0x80014E94u);   // the SN startup's RAM size (USA and Europe alike)
+
 void bios_boot(const std::vector<u8>& exe) {
     u32 pc0 = *(u32*)&exe[0x10], gp = *(u32*)&exe[0x14];
     u32 taddr = *(u32*)&exe[0x18], tsize = *(u32*)&exe[0x1C];
@@ -492,6 +494,10 @@ void bios_boot(const std::vector<u8>& exe) {
     if (tsize > exe.size() - 0x800) tsize = (u32)exe.size() - 0x800;
     ram_put(taddr, &exe[0x800], tsize);
     ram_fill(baddr, 0, bsize);
+    // The SN startup (__SN_ENTRY_POINT) puts the stack at the top of RAM and the heap under it, from the RAM size
+    // word the program carries: 2 MB. Told the port's RAM size instead (rec.h; less the port's own top 1 MB), the
+    // game's heap (SYS's allocator) has 13 MB more, for custom levels (maps/*.tbmap).
+    if (rd32(RAM_SIZE_WORD) == 0x200000) wr32(RAM_SIZE_WORD, PORT_RAM & RAM_MASK);
     g_cpu.r[28] = gp;
     g_cpu.r[29] = sp;
     g_cpu.r[30] = sp;

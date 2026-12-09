@@ -1,0 +1,66 @@
+"""tbmap_pack.py - make a custom level package (.tbmap) from a folder, or show what a package holds.
+
+    python tools/tbmap_pack.py <folder> <out.tbmap>     pack: <folder> holds manifest.json and level.bind or level/
+    python tools/tbmap_pack.py --show <file.tbmap>      the manifest and the files of a package
+
+The format is described in runtime/tbmap.h. The game reads packages from the maps/ folder next to it.
+"""
+import json
+import os
+import sys
+import zipfile
+
+MODES = ("deathmatch", "bombball", "domination", "capture")
+
+
+def check_manifest(m):
+    if not isinstance(m, dict):
+        raise SystemExit("manifest.json is not a JSON object")
+    if m.get("format") != 1:
+        raise SystemExit('manifest.json: "format" must be 1')
+    mid = m.get("id", "")
+    if not mid or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789.-_" for c in mid):
+        raise SystemExit('manifest.json: "id" is required, a-z 0-9 . - _ only')
+    base = m.get("base")
+    if not isinstance(base, int) or not 0 <= base <= 45:
+        raise SystemExit('manifest.json: "base" must be one of the game\'s maps, 0 to 45')
+    for mode in m.get("modes", []):
+        if mode not in MODES:
+            raise SystemExit("manifest.json: unknown mode %r (one of %s)" % (mode, ", ".join(MODES)))
+
+
+def pack(folder, out):
+    with open(os.path.join(folder, "manifest.json"), "rb") as f:
+        check_manifest(json.load(f))
+    names = []
+    for root, _, files in os.walk(folder):
+        for name in files:
+            path = os.path.join(root, name)
+            names.append((os.path.relpath(path, folder).replace(os.sep, "/"), path))
+    names.sort()
+    if not any(n == "level.bind" or n.startswith("level/") for n, _ in names):
+        raise SystemExit("no level: put level.bind or the level/ folder next to manifest.json")
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel, path in names:
+            z.write(path, rel)
+    print("wrote %s (%d files, %d bytes)" % (out, len(names), os.path.getsize(out)))
+
+
+def show(path):
+    with zipfile.ZipFile(path) as z:
+        print(json.dumps(json.loads(z.read("manifest.json")), indent=2))
+        for info in z.infolist():
+            print("%10d  %s" % (info.file_size, info.filename))
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "--show":
+        show(argv[2])
+    elif len(argv) == 3:
+        pack(argv[1], argv[2])
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
