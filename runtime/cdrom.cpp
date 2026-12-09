@@ -497,6 +497,29 @@ static bool dat_entry(u32 n, std::vector<u8>& out) {
     return true;
 }
 
+// the European disc's text in language lang (0 English, 1 Italian, 2 Spanish): BUDDIES.DAT entry 13 + lang (dat_entry
+// numbering), lines of CR LF, '#' a comment; the game's own text table (STRINGS) takes the other lines in order, 281
+// of them. Empty: not this disc, or the entry does not read as that.
+std::vector<std::string> cd_text_lines(int lang) {
+    std::vector<std::string> lines;
+    std::vector<u8> raw;
+    if (strcmp(game_code(), "SCES-02986") != 0 || lang < 0 || lang > 2 || !dat_entry(13 + (u32)lang, raw)) return lines;
+    std::string all(raw.begin(), raw.end()), line;
+    for (size_t p = 0; p < all.size();) {
+        size_t e = all.find('\n', p);
+        if (e == std::string::npos) e = all.size();
+        line = all.substr(p, e - p);
+        p = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\0')) line.pop_back();
+        if (!line.empty() && line[0] != '#') lines.push_back(line);
+    }
+    if (lines.size() != 281) {
+        plog("cd: the text of language %d has %zu lines, not 281: left alone\n", lang, lines.size());
+        lines.clear();
+    }
+    return lines;
+}
+
 // a design's entry (the USA disc's numbering) on this disc
 static bool dat_entry_of_design(u32 n, std::vector<u8>& out) {
     return dat_entry(n >= USA_LEVELS && n < USA_LEVELS + LEVEL_BLOCK ? n - USA_LEVELS + dat_layout().levels : n, out);

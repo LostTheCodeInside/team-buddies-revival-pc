@@ -64,7 +64,7 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `vibration` | controller rumble |
 | `analog_stick` | `true` / `false`: the controller works as a DualShock in analog mode, so the left stick walks in any direction (default `true`); `false`: 8 directions, the stick works like the d-pad. Online the host's setting counts for every player |
 | `skip_intro` | `true` / `false`: the game opens at the main menu, the logos and intro movies are neither shown nor heard (default `true`; the European disc still asks for the language) |
-| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game is in English |
+| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game runs in English and shows its text in this language (`font = pixel`) |
 | `fast_loading` | `true` / `false`: loading screens run as fast as the PC allows, online too (default `true`) |
 | `check_updates` | `true` / `false`: the launcher asks GitHub for a newer release when it opens; "Update now" installs a signed one and keeps settings and saves |
 | `discord_presence` | `true` / `false`: Discord shows that you're playing and where (menus, story map, battle, a movie); needs the Discord app running on the same PC |
@@ -175,6 +175,9 @@ seconds.
   players the HUD looks like the 2-player one.
 - With the modern HUD a player list in the bottom-right corner shows every player's team colour, nickname and ping,
   and your own health and buddies; the others' too if the host allows it (`online_stats`).
+- European disc: the match runs in English on every PC, so all the games stay the same; each PC shows the game's
+  text in its own `language` when `hd_text` is on and `font` is `pixel`. The spoken lines and the titles drawn as
+  pictures (map and battle type names) stay English, and a long translation can be cut where the game's box ends.
 
 ### Connections
 

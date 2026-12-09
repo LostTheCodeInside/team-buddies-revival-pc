@@ -384,6 +384,12 @@ const HdGlyph* hd_text_glyph(int id);
 void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh);
 // font = pixel: the letter's atlas cell (cw x ch pixels, as ps_glyph writes it) in Pixel Operator Bold; false = no such letter
 bool hd_text_pixel(const HdGlyph& g, u32* rgba, int cw, int ch);
+// font = pixel: letter code drawn like letter from (same font, size and colours) though the game never drew it; -1 none
+int hd_text_synth(int from, u8 code);
+// the shown language (online on the European disc: the player's own while the match runs in English): a line of the
+// game's English text (its letters, no spaces) in that language, or nullptr (not a line of the text, or not on)
+const std::string* hd_text_translate(const std::string& letters);
+std::vector<std::string> cd_text_lines(int lang); // cdrom.cpp: the European disc's text in that language, 281 lines
 // font = pixel: the width of a space in a line of font f's letters, font pixels
 const int PIXEL_SPACE = 4;
 bool gamepad_init();

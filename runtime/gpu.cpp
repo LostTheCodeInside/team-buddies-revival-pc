@@ -594,14 +594,10 @@ static void text_flush() {
         }
         word_of[i] = words;
     }
-    int total = 0;
-    for (size_t i = 0; i < s_line.size(); i++) total += s_line[i].g->vadv;
-    total += words * PIXEL_SPACE - 1; // the last letter's spacing column is not ink
     const int x0 = s_line.front().p.v[0].x, x1 = s_line.back().p.v[0].x + s_line.back().p.w;
     const GpuDrawState& ds = s_line[0].p.ds;
     const int cx = (ds.clip_x1 + ds.clip_x2 + 1) / 2, aw = ds.clip_x2 - ds.clip_x1 + 1;
     const bool centred = std::abs((x0 + x1) / 2 - cx) * 25 <= aw && (x1 - x0) * 2 < aw; // a label, a title: not a paragraph
-    const float start = centred ? (x0 + x1) * 0.5f - total * fpx / 2 : (float)x0;
     // the baseline: the most common bottom of the game's letters
     std::vector<int> bottoms;
     for (const TextLetter& t : s_line) bottoms.push_back(t.p.v[0].y + t.p.h);
@@ -611,6 +607,37 @@ static void text_flush() {
         for (j = i; j < bottoms.size() && bottoms[j] == bottoms[i]; j++) {}
         if ((int)(j - i) > best) { best = (int)(j - i); base = bottoms[i]; }
     }
+    // the shown language (hd_text.cpp): a line of the game's English text set in the player's language instead, at the
+    // same place, in letters like the game's first one
+    {
+        std::string letters;
+        for (const TextLetter& t : s_line) letters += t.g->code ? (char)t.g->code : '\1';
+        if (const std::string* local = hd_text_translate(letters)) {
+            std::vector<int> ids;
+            bool ok = true;
+            for (char c : *local)
+                if (c != ' ') ok &= (ids.push_back(hd_text_synth(s_line[0].p.ds.glyph, (u8)c)), ids.back() >= 0);
+            if (ok && !ids.empty()) {
+                const W2Prim first = s_line[0].p;
+                s_line.clear();
+                word_of.clear();
+                words = 0;
+                size_t k = 0;
+                for (size_t i = 0; i < local->size(); i++) {
+                    if ((*local)[i] == ' ') { if (!word_of.empty() && (i + 1 < local->size() && (*local)[i + 1] != ' ')) words++; continue; }
+                    W2Prim p = first;
+                    p.ds.glyph = (s16)ids[k++];
+                    s_line.push_back({p, nullptr});
+                    word_of.push_back(words);
+                }
+            }
+            for (TextLetter& t : s_line) t.g = hd_text_glyph(t.p.ds.glyph); // new letters may have moved the list
+        }
+    }
+    int total = 0;
+    for (size_t i = 0; i < s_line.size(); i++) total += s_line[i].g->vadv;
+    total += words * PIXEL_SPACE - 1; // the last letter's spacing column is not ink
+    const float start = centred ? (x0 + x1) * 0.5f - total * fpx / 2 : (float)x0;
     for (size_t i = 0; i < s_line.size(); i++) {
         if (i > 0 && word_of[i] != word_of[i - 1]) pen += PIXEL_SPACE;
         W2Prim p = s_line[i].p;
