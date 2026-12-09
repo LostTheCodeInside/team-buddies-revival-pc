@@ -147,6 +147,14 @@ On Linux, `tools/package_linux.sh 0.2.0 <source url>` does the same from `build-
 `dist/TeamBuddies-0.2.0-linux-x86_64.tar.gz` (game, `libSDL3.so.0`, `README.txt`, docs, licences), and its
 line in `dist/SHA256SUMS.txt` next to the Windows zip's.
 
+A Linux package with no game in it, to give to anyone with their own disc: `tools/package_linux_kit.sh <label>` packs
+the launcher, `libSDL3.so.0` and the source of the commit (`source/`) into `dist/TeamBuddies-<label>-linux-kit.tar.gz`.
+Build the launcher first with SDL 3.4 from `SDL3_DIR`, so the library is next to it. When the disc's game is missing,
+the launcher runs `source/tools/prepare_game.sh`: it installs what the build needs (Arch: `pkexec pacman`; elsewhere
+it shows the command), runs `build.sh game` (the game only, not the launcher) and puts the game next to the launcher,
+with a progress bar on the Play page. A `.cue` can be dragged onto the launcher. Such a launcher does not update itself:
+a release would bring another build, and online play needs the same commit on every PC.
+
 On macOS, `tools/package_mac.sh 0.2.0 <source url>` packs `build-macos/` the same way into
 `dist/TeamBuddies-0.2.0-macos-arm64.tar.gz` (game, both libraries, `README.txt`, docs, licences). It drops the
 old `SHA256SUMS.txt.sig`: sign `SHA256SUMS.txt` again on Windows before uploading.
