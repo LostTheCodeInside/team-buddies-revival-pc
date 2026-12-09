@@ -501,12 +501,14 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_NAV = 10, ID_TABS = 20, ID_RESET = 30, ID_CHOOSE, ID_PLAY, ID_PLAY_BIG, ID_DISC_ROW,
     ID_RENDERER = 40, ID_SCALE, ID_TRUECOLOR, ID_TEXFILTER, ID_VSYNC, ID_FRAMERATE, ID_AA, ID_HDTEXT, ID_RECOMMEND,
     ID_AICLEAR = 49,
-    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES,
+    ID_DISPLAY = 50, ID_WINSIZE, ID_ASPECT, ID_SCALING, ID_WIDESCREEN, ID_SHOWFPS, ID_FSRES, ID_HUDSCALE,
     ID_SKIPINTRO = 60, ID_CPU, ID_VOLUME, ID_MULTITAP, ID_DISCORD, ID_SMOOTH,
     ID_ICONS = 70, ID_VIBRATION, ID_ANALOG,
     ID_UPDATE = 80, ID_UPDATE_AUTO, ID_UPDATE_PAGE, ID_UPDATE_BAR,
     ID_BIND_DEV = 90, ID_BIND = 100, // ID_BIND + action * 8 + 0/1: key slots, 2/3: their clear buttons, 4: controller
+    ID_HUDSTYLE = 58,
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
+    ID_HUD = 910, ID_HUD_KEEP, ID_HUD_USE,                                // the first start's HUD pop-up
 };
 
 static float content_x() { return kNavW + 40; }
@@ -867,7 +869,7 @@ static void reset_tab() {
     Settings& s = g_settings;
     switch (s_tab) {
     case 0: s.renderer = d.renderer; s.scale = d.scale; s.anti_aliasing = d.anti_aliasing; s.frame_rate = d.frame_rate; s.true_color = d.true_color; s.texture_filter = d.texture_filter; s.hd_text = d.hd_text; break;
-    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; break;
+    case 1: s.display = d.display; s.window_w = d.window_w; s.window_h = d.window_h; s.fullscreen_w = d.fullscreen_w; s.fullscreen_h = d.fullscreen_h; s.aspect = d.aspect; s.bilinear = d.bilinear; s.widescreen = d.widescreen; s.vsync = d.vsync; s.show_fps = d.show_fps; s.hud_scale = d.hud_scale; break;
     case 2: // CPU speed and smooth sound are set in the ini only, so Reset leaves them
         s.skip_intro = d.skip_intro; s.volume = d.volume;
         s.check_updates = d.check_updates; s.discord = d.discord; break;
@@ -1111,7 +1113,7 @@ static void page_settings() {
     fill({ix + 8, ty + 45, iw - 16, 3}, col::primary, 1.5f);
 
     bool hw = s.renderer == 1;
-    s_rows = s_tab == 0 ? 8 : s_tab == 1 ? 7 : 6; // Graphics has 8 rows, Display 7
+    s_rows = s_tab == 0 ? 8 : s_tab == 1 ? 9 : 6; // Graphics has 8 rows, Display 9
     switch (s_tab) {
     case 0: {
         std::vector<std::wstring> ren = {L"Hardware", L"Software"};
@@ -1172,12 +1174,17 @@ static void page_settings() {
             s.texture_filter = tv;
             save();
         }
-        if (toggle(ID_HDTEXT,
-                   row(5, L"HD text",
-                       hw ? L"Crisp letters and HUD numbers, whatever the resolution" : L"Needs the hardware renderer",
-                       52, hw),
-                   s.hd_text, hw))
-            save();
+        { // hd_text and font: the game's letters as they were, redrawn smooth (HD), or in the pixel font
+            std::vector<std::wstring> tx = {L"Original", L"HD", L"Pixel"};
+            int xv = !s.hd_text ? 0 : s.font == 1 ? 2 : 1;
+            static const wchar_t* tx_sub[] = {L"The game's letters, as they were", L"Crisp letters and HUD numbers, whatever the resolution",
+                                              L"Every letter in a crisp pixel font (Pixel Operator)"};
+            if (segmented(ID_HDTEXT, row(5, L"Text", hw ? tx_sub[xv] : L"Needs the hardware renderer", segmented_width(tx), hw), tx, xv, hw)) {
+                s.hd_text = xv > 0;
+                s.font = xv == 2 ? 1 : 0;
+                save();
+            }
+        }
         if (toggle(ID_TRUECOLOR,
                    row(6, L"True color", L"Smoother shading, without the PlayStation's dotted pattern", 52, hw),
                    s.true_color, hw))
@@ -1259,7 +1266,7 @@ static void page_settings() {
         }
         if (toggle(ID_WIDESCREEN,
                    row(4, L"Widescreen",
-                       L"A wider 3D view (F4). The HUD stretches and things can pop in at the edges.", 52),
+                       L"A wider 3D view (F4). The HUD stays in the corners; things can pop in at the edges.", 52),
                    s.widescreen))
             save();
 #ifdef __APPLE__ // always on (settings_vsync): shown switched on and locked, the ini value stays as it is
@@ -1274,6 +1281,31 @@ static void page_settings() {
                        L"Frames per second in the top left, next to the game's own rate (Shift+F10)", 52),
                    s.show_fps))
             save();
+        {
+            static const int hud_pct[] = {60, 75, 90, 100};
+            std::vector<std::wstring> hs = {L"60%", L"75%", L"90%", L"100%"};
+            int hv = 1;
+            for (int i = 0; i < 4; i++) if (hud_pct[i] == s.hud_scale) hv = i;
+            if (s.hud_scale != hud_pct[hv]) { hs.push_back(std::to_wstring(s.hud_scale) + L"%"); hv = 4; }
+            if (segmented(ID_HUDSCALE, row(7, L"HUD size", L"Health, ammo and the map, each in its corner",
+                                         segmented_width(hs)), hs, hv) && hv < 4) {
+                s.hud_scale = hud_pct[hv];
+                save();
+            }
+        }
+        {
+            std::vector<std::wstring> hs = {L"Original", L"Modern"};
+            int hv = s.hud_style == 1 ? 1 : 0;
+            if (segmented(ID_HUDSTYLE,
+                          row(8, L"HUD style",
+                              hv ? L"Health above ammo in the corner, the timer on top: crisp pixel art at any size"
+                                 : L"The game's own health, ammo and timer",
+                              segmented_width(hs)),
+                          hs, hv)) {
+                s.hud_style = hv;
+                save();
+            }
+        }
         break;
     }
     case 2: {
@@ -1449,7 +1481,10 @@ static void dlg_test() {
     dlg_choose(which);
 }
 
+static bool hud_key_nav(int key);
+
 bool app_key_nav(int key) {
+    if (hud_key_nav(key)) return true;
     if (!s_dlg) return false;
     s_dlg_keys = true;
     if (key == NK_NEXT) s_dlg_focus = (s_dlg_focus + 1) % 3; // the focus stays in the pop-up
@@ -1542,15 +1577,146 @@ static void update_dialog() {
     if (chosen >= 0) dlg_choose(chosen);
 }
 
+// ---------------------------------------------------------------- the first start's HUD pop-up
+// hud_style, hud_scale and font start as the game always looked (original HUD, 100%, its own letters); the first
+// time the launcher opens (hud_asked = false in the ini, also for a player who had an older version) it shows the
+// modern HUD once and asks. "Use the new HUD" sets hud_style = modern at 75% (Settings, Display: HUD style and HUD
+// size change it back); "Keep the original" and Esc leave everything as it is. Either way hud_asked is saved, so it
+// asks only once. It waits while the update pop-up is open. The preview is made only of what the port draws itself
+// (hud_preview.inc, from tools/hud_preview.py): its pixel art and digits on a plain backdrop, no picture of the game.
+#include "hud_preview.inc"
+enum { HUD_KEEP, HUD_USE };
+static bool s_hud;                  // open
+static bool s_hud_keys;             // the keyboard was used: the focus ring shows
+static int s_hud_focus = HUD_USE;
+static Uint64 s_hud_since;          // as s_dlg_since: a click in its first half second is not taken
+
+static void hud_unpack(const u32* rle, size_t n, int w, int h, std::vector<u32>& out) {
+    out.assign((size_t)w * h, 0);
+    size_t at = 0;
+    for (size_t i = 0; i + 1 < n && at < out.size(); i += 2)
+        for (u32 k = 0; k < rle[i] && at < out.size(); k++) out[at++] = rle[i + 1];
+}
+
+// the preview: a 16:9 backdrop (grass in two shades) with the pieces where hud_modern_overlays puts them, at 2x
+static const ui::Picture& hud_preview() {
+    static ui::Picture p;
+    if (!p.rgba.empty()) return p;
+    const int W = 480, H = 270, K = 2, margin = 12;
+    std::vector<u32> left, top;
+    hud_unpack(k_hud_left, sizeof k_hud_left / sizeof *k_hud_left, k_hud_left_w, k_hud_left_h, left);
+    hud_unpack(k_hud_top, sizeof k_hud_top / sizeof *k_hud_top, k_hud_top_w, k_hud_top_h, top);
+    std::vector<u32> px((size_t)W * H);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            const bool tile = ((x / 24) + (y / 24)) & 1; // a field of grass tiles, darker towards the edges
+            const float dx = (x - W / 2.0f) / W, dy = (y - H / 2.0f) / H, v = 1.0f - 0.9f * (dx * dx + dy * dy);
+            const int r = (int)((tile ? 58 : 50) * v), g = (int)((tile ? 112 : 100) * v), b = (int)((tile ? 52 : 46) * v);
+            px[(size_t)y * W + x] = 0xFF000000u | (u32)b << 16 | (u32)g << 8 | (u32)r;
+        }
+    auto put = [&](const std::vector<u32>& s, int sw, int sh, int x0, int y0) {
+        for (int y = 0; y < sh; y++)
+            for (int x = 0; x < sw; x++) {
+                const u32 c = s[(size_t)y * sw + x], a = c >> 24;
+                if (!a || x0 + x < 0 || y0 + y < 0 || x0 + x >= W || y0 + y >= H) continue;
+                u32& o = px[(size_t)(y0 + y) * W + x0 + x];
+                u32 m = 0xFF000000u;
+                for (int k = 0; k < 24; k += 8) m |= (((c >> k) & 255) * a + ((o >> k) & 255) * (255 - a)) / 255 << k;
+                o = m;
+            }
+    };
+    put(left, k_hud_left_w, k_hud_left_h, margin - 4, H - margin - k_hud_left_h + 3);
+    put(top, k_hud_top_w, k_hud_top_h, (W - k_hud_top_w) / 2, margin - 2);
+    p.w = W * K;
+    p.h = H * K;
+    p.rgba.resize((size_t)p.w * p.h);
+    for (int y = 0; y < p.h; y++)
+        for (int x = 0; x < p.w; x++) p.rgba[(size_t)y * p.w + x] = px[(size_t)(y / K) * W + x / K];
+    return p;
+}
+
+static void hud_dialog_open() {
+    s_hud = true;
+    s_hud_keys = false;
+    s_hud_focus = HUD_USE;
+    s_hud_since = SDL_GetTicks();
+    s_cap_action = -1;
+    ui::close_popup();
+    plat::redraw();
+}
+
+static void hud_choose(int which) {
+    if (SDL_GetTicks() - s_hud_since < 500) return;
+    s_hud = false;
+    g_settings.hud_asked = true;
+    if (which == HUD_USE) {
+        g_settings.hud_style = 1;
+        g_settings.hud_scale = 75;
+    }
+    save();
+    if (which == HUD_USE) snack(L"The new HUD is on. Settings, Display: HUD style and HUD size change it.");
+    plat::redraw();
+}
+
+static bool hud_key_nav(int key) {
+    if (!s_hud || s_dlg) return false;
+    s_hud_keys = true;
+    if (key == NK_NEXT || key == NK_PREV) s_hud_focus = 1 - s_hud_focus;
+    else if (key == NK_LEFT) s_hud_focus = HUD_KEEP;
+    else if (key == NK_RIGHT) s_hud_focus = HUD_USE;
+    else if (key == NK_CHOOSE) hud_choose(s_hud_focus);
+    else if (key == NK_BACK) hud_choose(HUD_KEEP);
+    plat::redraw();
+    return true;
+}
+
+static void hud_dialog() {
+    using namespace ui;
+    const bool open = s_hud && !s_dlg;
+    const float t = anim(ID_HUD, open ? 1.0f : 0.0f, open ? 14.0f : 1000.0f);
+    if (!open) return;
+    const float pad = 24, dw = std::min(560.0f, W - 48), nw = dw - 2 * pad, ph = std::round(nw * 9 / 16);
+    const std::wstring body = L"Health, ammo and the timer redrawn as crisp pixel art that stays sharp on today's screens, "
+                              L"health above ammo in the bottom-left corner, a bit smaller (75%). You can switch back "
+                              L"any time in Settings, Display.";
+    const float bh = text_height(body, F_BODY, nw);
+    const float dh = pad + 30 + 16 + ph + 16 + bh + 24 + 40 + pad;
+    const Rc d = {std::round((W - dw) / 2), std::round((H - dh) / 2 + (1 - t) * 24), dw, dh};
+    fill({0, 0, W, H}, col::alpha(0xFF000000, 0.32f * t));
+    modal_drawing(true);
+    fill(d, col::surface_high, 28);
+    float y = d.y + pad;
+    text(L"Try the new HUD?", {d.x + pad, y, nw, 30}, F_TITLE_LARGE, col::on_surface, A_CENTER);
+    y += 30 + 16;
+    image(hud_preview(), {d.x + pad, y, nw, ph}, 12);
+    y += ph + 16;
+    text(body, {d.x + pad, y, nw, bh}, F_BODY, col::on_surface_variant, A_LEFT, true);
+    y += bh + 24;
+    const std::wstring keep = L"Keep the original", use = L"Use the new HUD";
+    const Rc ru = {d.r() - pad - (text_width(use, F_LABEL) + 48), y, text_width(use, F_LABEL) + 48, 40};
+    const Rc rk = {ru.x - 8 - (text_width(keep, F_LABEL) + 24), y, text_width(keep, F_LABEL) + 24, 40};
+    int chosen = -1;
+    if (button_text(ID_HUD_KEEP, rk, keep)) chosen = HUD_KEEP;
+    if (button_filled(ID_HUD_USE, ru, use)) chosen = HUD_USE;
+    if (s_hud_keys) {
+        const Rc focus = s_hud_focus == HUD_KEEP ? rk : ru;
+        stroke(focus.inset(-3, -3), col::secondary, focus.h / 2 + 3, 3);
+    }
+    modal_drawing(false);
+    if (chosen < 0 && in.escape) chosen = HUD_KEEP;
+    if (chosen >= 0) hud_choose(chosen);
+}
+
 static void draw() {
     if (!ui::begin_frame()) return;
-    ui::set_modal(s_dlg);
+    ui::set_modal(s_dlg || s_hud);
     if (s_page != 1 || s_tab != 4) s_cap_action = -1; // the Buttons tab was left while a key slot waited
     nav();
     if (s_page == 0) page_play();
     else if (s_page == 1) page_settings();
     else page_notes();
     footer();
+    hud_dialog();
     update_dialog();
     ui::modal_drawing(true); // the title bar's minimize and close work under the pop-up too
     title_bar();
@@ -1660,6 +1826,13 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
     s_version = had;
     dlg_close();
     s_update_raw_tag.clear();
+    // the first start's HUD pop-up, and with its focus ring
+    s_update = UPD_IDLE;
+    hud_dialog_open();
+    ui::snapshot(dir + L"launcher_hud_dialog.png", draw, 3);
+    s_hud_keys = true;
+    ui::snapshot(dir + L"launcher_hud_dialog_focus.png", draw, 3);
+    s_hud = false;
     s_update_notes.clear();
     s_update = UPD_IDLE;
     // TB_UPDATE_LIVE: also ask GitHub for real (the same request the launcher makes when it opens)
@@ -1774,6 +1947,7 @@ void app_start() {
         update_cleanup(s_dir); // what an interrupted install left
         if (g_settings.check_updates || s_update_auto) check_updates(true);
     }
+    if (!g_settings.hud_asked) hud_dialog_open();
 }
 
 void app_draw() { draw(); }

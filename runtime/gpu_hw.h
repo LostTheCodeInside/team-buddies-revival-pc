@@ -177,7 +177,8 @@ struct HwRenderer : Renderer {
         if (!g || !glyph_ok) return false;
         if ((size_t)id >= glyph_cell.size()) glyph_cell.resize(id + 1, ~0u);
         if (glyph_cell[id] == ~0u) {
-            const int w = (g->w + 2 * HD_TEXT_PAD) * HD_TEXT_K, h = (g->h + 2 * HD_TEXT_PAD) * HD_TEXT_K;
+            const int gw = g->vw ? g->vw : g->w, gh = g->vw ? g->vh : g->h; // font = pixel: the glyph's own sprite
+            const int w = (gw + 2 * HD_TEXT_PAD) * HD_TEXT_K, h = (gh + 2 * HD_TEXT_PAD) * HD_TEXT_K;
             int x, y;
             if (!glyph_alloc(w, h, x, y)) { // full: start over (primitives already batched read the old cells)
                 flush();
@@ -607,12 +608,14 @@ struct HwRenderer : Renderer {
 
     // widescreen 2D (gpu.cpp): a HUD primitive's x, narrowed about its anchor, on whole pixels of the render target
     float w2x(const GpuDrawState& st, float x) const { return std::round((st.w2c + (x - st.w2c) * st.w2k) * S) / S; }
+    float w2y(const GpuDrawState& st, float y) const { return std::round((st.w2cy + (y - st.w2cy) * st.w2ky) * S) / S; }
+    static bool w2on(const GpuDrawState& st) { return st.w2k != 1.f || st.w2ky != 1.f; }
 
     // positions are floats: in-between frames place primitives between pixels
     void tri_f(const VertexF* v, int flags, const GpuDrawState& st) {
         VertexF m[3];
-        if (st.w2k != 1.f) {
-            for (int k = 0; k < 3; k++) { m[k] = v[k]; m[k].x = w2x(st, v[k].x); }
+        if (w2on(st)) {
+            for (int k = 0; k < 3; k++) { m[k] = v[k]; m[k].x = w2x(st, v[k].x); m[k].y = w2y(st, v[k].y); }
             v = m;
         }
         float fx0 = std::min(v[0].x, std::min(v[1].x, v[2].x)), fx1 = std::max(v[0].x, std::max(v[1].x, v[2].x));
@@ -636,9 +639,13 @@ struct HwRenderer : Renderer {
     }
 
     void rect_f(float x, float y, s32 w, s32 h, u8 r, u8 g, u8 b, u8 u0, u8 v0, int flags, const GpuDrawState& st, bool fx, bool fy) {
-        float xl = x, xr = x + w; // left and right edges (narrower for the HUD in widescreen, never under a pixel)
-        if (st.w2k != 1.f) { xl = w2x(st, x); xr = std::max(w2x(st, x + w), xl + 1.0f / S); }
-        prepare(flags, st, kind_of(flags), (int)std::floor(xl), (int)std::floor(y), (int)std::ceil(xr) - 1, (int)std::ceil(y) + h - 1);
+        // edges (narrower for the HUD in widescreen, smaller with hud_scale, never under a pixel)
+        float xl = x, xr = x + w, yt = y, yb = y + h;
+        if (w2on(st)) {
+            xl = w2x(st, x); xr = std::max(w2x(st, x + w), xl + 1.0f / S);
+            yt = w2y(st, y); yb = std::max(w2y(st, y + h), yt + 1.0f / S);
+        }
+        prepare(flags, st, kind_of(flags), (int)std::floor(xl), (int)std::floor(yt), (int)std::ceil(xr) - 1, (int)std::ceil(yb) - 1);
         // texture filtering smears small sprites (the game's letters are 8x8 texels): those stay sharp, while
         // larger 2D art, like the main menu's 192x80 pictures, is smoothed with the 3D textures
         if (w < 32 || h < 32) flags |= HW_SHARP;
@@ -665,10 +672,10 @@ struct HwRenderer : Renderer {
             }
             return o;
         };
-        HwVertex a = vert(xl, y, ul, vt);
-        HwVertex bq = vert(xr, y, ur, vt);
-        HwVertex c = vert(xl, y + h, ul, vb2);
-        HwVertex d = vert(xr, y + h, ur, vb2);
+        HwVertex a = vert(xl, yt, ul, vt);
+        HwVertex bq = vert(xr, yt, ur, vt);
+        HwVertex c = vert(xl, yb, ul, vb2);
+        HwVertex d = vert(xr, yb, ur, vb2);
         batch.push_back(a); batch.push_back(bq); batch.push_back(c);
         batch.push_back(bq); batch.push_back(d); batch.push_back(c);
     }
@@ -680,12 +687,12 @@ struct HwRenderer : Renderer {
     void line(const Vertex& a, const Vertex& b, int flags, const GpuDrawState& st) override { line_f(vf(a), vf(b), flags, st); }
 
     void line_f(const VertexF& a, const VertexF& b, int flags, const GpuDrawState& st) {
-        if (st.w2k != 1.f) { // widescreen 2D: the ends move, the line stays a pixel wide
+        if (w2on(st)) { // widescreen 2D: the ends move, the line stays a pixel wide
             VertexF ma = a, mb = b;
-            ma.x = w2x(st, a.x);
-            mb.x = w2x(st, b.x);
+            ma.x = w2x(st, a.x); ma.y = w2y(st, a.y);
+            mb.x = w2x(st, b.x); mb.y = w2y(st, b.y);
             GpuDrawState s2 = st;
-            s2.w2k = 1.f;
+            s2.w2k = s2.w2ky = 1.f;
             line_f(ma, mb, flags, s2);
             return;
         }

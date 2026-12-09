@@ -234,6 +234,44 @@ void icon(wchar_t g, Rc r, u32 c, Font f) {
     text(s, r, f, c, A_CENTER);
 }
 
+// the pictures as Direct2D bitmaps of the target at hand, made again when the target or the pixels change
+struct Pic { ID2D1RenderTarget* rt = nullptr; ID2D1Bitmap* bmp = nullptr; u32 serial = 0; };
+static std::unordered_map<const Picture*, Pic> s_pics;
+
+void image(const Picture& p, Rc r, float radius) {
+    if (p.w <= 0 || p.h <= 0 || p.rgba.size() < (size_t)p.w * p.h) return;
+    Pic& c = s_pics[&p];
+    if (c.bmp && (c.rt != s_rt || c.serial != p.serial)) release(c.bmp);
+    if (!c.bmp) {
+        std::vector<u32> bgra(p.rgba.size());
+        for (size_t i = 0; i < bgra.size(); i++) { // premultiplied BGRA
+            const u32 v = p.rgba[i], a = v >> 24;
+            const u32 rr = (v & 255) * a / 255, gg = (v >> 8 & 255) * a / 255, bb = (v >> 16 & 255) * a / 255;
+            bgra[i] = bb | gg << 8 | rr << 16 | a << 24;
+        }
+        D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(s_rt->CreateBitmap(D2D1::SizeU(p.w, p.h), bgra.data(), p.w * 4, bp, &c.bmp))) return;
+        c.rt = s_rt;
+        c.serial = p.serial;
+    }
+    if (radius > 0) {
+        ID2D1RoundedRectangleGeometry* g = nullptr;
+        ID2D1Layer* layer = nullptr;
+        if (SUCCEEDED(s_d2d->CreateRoundedRectangleGeometry(D2D1::RoundedRect(r2d(r), radius, radius), &g)) &&
+            SUCCEEDED(s_rt->CreateLayer(&layer))) {
+            s_rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), g), layer);
+            s_rt->DrawBitmap(c.bmp, r2d(r), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            s_rt->PopLayer();
+        } else {
+            s_rt->DrawBitmap(c.bmp, r2d(r), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        }
+        release(layer);
+        release(g);
+    } else {
+        s_rt->DrawBitmap(c.bmp, r2d(r), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+}
+
 static IDWriteTextLayout* layout(const std::wstring& s, Font f, float width, bool wrap) {
     IDWriteTextFormat* fmt = s_fmt[f];
     fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);

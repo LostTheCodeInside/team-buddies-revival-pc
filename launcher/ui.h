@@ -71,6 +71,10 @@ void circle(float cx, float cy, float rad, u32 c);
 void line(float x0, float y0, float x1, float y1, u32 c, float width = 1);
 void text(const std::wstring& s, Rc r, Font f, u32 c, Align a = A_LEFT, bool wrap = false);
 void icon(wchar_t g, Rc r, u32 c, Font f = F_ICON);
+// a picture (the modern HUD's preview): RGBA8 with r in the low byte, straight alpha; scaled to r, corners rounded by
+// radius. serial: bumped when the pixels change (the backend keeps its copy of each picture until then)
+struct Picture { int w = 0, h = 0; std::vector<u32> rgba; u32 serial = 1; };
+void image(const Picture& p, Rc r, float radius = 0);
 float text_width(const std::wstring& s, Font f);
 float text_height(const std::wstring& s, Font f, float width); // wrapped to width
 void push_clip(Rc r);
