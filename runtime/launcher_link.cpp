@@ -106,18 +106,18 @@ std::string maps_lines() {
 // (six_menu_maps). No maps in memory: nothing to check against, it goes as picked.
 bool launcher_battle_fits(const BattleSetup& b, int players) {
     static const int k_record_type[4] = {1, 4, 3, 2};
+    if (!b.on || b.type > 3 || b.map >= MAPS_MOST) return true;
+    if (b.map == 0 && b.type == 0 && players >= 2 && players <= 6) return true; // Battle Hill's Death Match
     const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
-    if (!b.on || !a || a >= 0x1FF000 || b.type > 3 || b.map >= MAPS_MOST) return true;
+    if (!a || a >= 0x1FF000) return true;
     const u32 t = 0x80000000u | a, n = mem_read16(t + 4 + 4 * b.map), first = mem_read16(t + 6 + 4 * b.map);
-    if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) return false;
+    if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) return true; // not the table (yet): as picked
     const int want = (std::min)(players, 4), type = k_record_type[b.type];
     const bool exact = b.map == 34 || b.map == 42 || b.map == 43 || b.map == 44;
     for (u32 r = 0; r < n; r++) {
         const u32 at = t + (first + r) * 4;
         const int most = mem_read8(at), rt = mem_read8(at + 1);
-        if (rt != type) continue;
-        if (b.map == 0 && rt == 1 && players >= 2 && players <= 6) return true; // Battle Hill's Death Match
-        if (exact ? most == want : most >= want) return true;
+        if (rt == type && (exact ? most == want : most >= want)) return true;
     }
     return false;
 }
