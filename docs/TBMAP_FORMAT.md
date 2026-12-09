@@ -77,6 +77,7 @@ A UTF-8 JSON object (nesting at most 32 deep).
 | `author` | string | no | At most 64 characters. |
 | `description` | string | no | At most 512 characters. |
 | `base` | integer | yes | The game's BATTLE SELECT map (0 to 45) the level stands in for (below). |
+| `made_from` | integer | no | The game's level (0 to 47, numbered as `base`) the level was made from, when it is not `base`: a story level or the tutorial made a battle map. Only shown by the launcher ("Made from"); a value out of range is ignored. |
 | `modes` | list of strings | no | The battle types offered: `deathmatch`, `bombball`, `domination`, `capture`. Only those the base map has count. Missing or empty: all of the base map's. An unknown name makes the package invalid. |
 
 Control characters in the texts become spaces; longer texts are cut.

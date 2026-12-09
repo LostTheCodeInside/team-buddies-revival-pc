@@ -546,6 +546,8 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         return false;
     }
     out.base = (int)base->num;
+    if (const Json* mf = m.get("made_from"))   // only shown (the launcher): a value it can't use is left out
+        if (mf->kind == Json::NUM && mf->num == (int)mf->num && mf->num >= 0 && mf->num <= 47) out.made_from = (int)mf->num;
     auto mode_of = [](const Json& v) -> u32 {
         const std::string s = v.kind == Json::STR ? lower(v.str) : "";
         return s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION : s == "capture" ? CAPTURE : 0;
