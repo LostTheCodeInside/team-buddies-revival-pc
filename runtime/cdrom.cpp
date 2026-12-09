@@ -832,6 +832,19 @@ int cd_map_pictures(const std::string& dir) {
     auto write = [&](const std::vector<u8>& level, const std::string& name) {
         std::vector<u16> pic;
         std::string err;
+        // a level with no collision part (CL2) is no battle map: the game's lobby, map 33 (LOBBY.PND, laid out apart)
+        auto battle_map = [&] {
+            u32 n = 0;
+            if (level.size() < 8 || memcmp(level.data(), "BIND", 4) != 0) return true;
+            memcpy(&n, &level[4], 4);
+            for (u32 i = 0; i < n && 8 + 40 * (size_t)(i + 1) <= level.size(); i++) {
+                const char* nm = (const char*)&level[8 + 40 * (size_t)i];
+                const size_t len = strnlen(nm, 32);
+                if (len >= 4 && memcmp(nm + len - 4, ".CL2", 4) == 0) return true;
+            }
+            return false;
+        };
+        if (!level.empty() && !battle_map()) return false;
         if (level.empty() || !level_overview(level, pic, err)) { plog("map pictures: %s: %s\n", name.c_str(), err.c_str()); return false; }
         tbmap::Image img;
         img.w = 160;
