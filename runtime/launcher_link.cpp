@@ -129,10 +129,10 @@ bool launcher_battle_fits(const BattleSetup& b, int players) {
     static const int k_record_type[4] = {1, 4, 3, 2};
     if (!b.on || b.type > 3 || b.map >= MAPS_MOST) return true;
     if (b.map == 0 && b.type == 0 && players >= 2 && players <= 6) return true; // Battle Hill's Death Match
-    const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
-    if (!a || a >= 0x1FF000) return true;
+    const u32 a = mem_read32(MAP_FILE) & RAM_MASK;
+    if (!a || a >= RAM_BYTES - 0x1000) return true;
     const u32 t = 0x80000000u | a, n = mem_read16(t + 4 + 4 * b.map), first = mem_read16(t + 6 + 4 * b.map);
-    if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) return true; // not the table (yet): as picked
+    if (n == 0 || n > 8 || (a + (first + n) * 4) >= RAM_BYTES - 0x1000) return true; // not the table (yet): as picked
     const int want = (std::min)(players, 4), type = k_record_type[b.type];
     const bool exact = b.map == 34 || b.map == 42 || b.map == 43 || b.map == 44;
     for (u32 r = 0; r < n; r++) {
