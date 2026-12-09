@@ -20,7 +20,7 @@ TEXT = list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)) + list(range(0x2010, 0
 
 # icons by name, in the order of launcher/linux/ui_soft.cpp's table
 ICONS = ["play_arrow", "settings", "article", "album", "sports_esports", "save", "expand_more", "expand_less", "check",
-         "remove", "close", "restart_alt", "folder_open", "warning", "keyboard", "info", "download", "sync",
+         "remove", "close", "restart_alt", "folder_open", "warning", "keyboard", "info", "download", "sync", "edit",
          "arrow_back", "arrow_upward", "arrow_forward", "arrow_downward"]
 
 

@@ -11,6 +11,7 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <map>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -219,6 +220,69 @@ int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     return (int)code;
+}
+// bg_*: each in a job object, so stopping it ends what it started too
+static std::map<long long, HANDLE> s_bg_jobs;
+long long bg_start(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args,
+                   const std::vector<std::string>& env, const std::wstring& log) {
+    std::wstring block; // the launcher's environment, the names in env replaced
+    if (wchar_t* all = GetEnvironmentStringsW()) {
+        for (const wchar_t* p = all; *p; p += wcslen(p) + 1) {
+            const std::wstring v = p;
+            bool replaced = false;
+            for (const std::string& x : env) {
+                const std::wstring name = from_utf8(x.substr(0, x.find('=') + 1));
+                replaced |= _wcsnicmp(v.c_str(), name.c_str(), name.size()) == 0;
+            }
+            if (!replaced) { block += v; block.push_back(0); }
+        }
+        FreeEnvironmentStringsW(all);
+    }
+    for (const std::string& x : env) { block += from_utf8(x); block.push_back(0); }
+    block.push_back(0);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, nullptr, TRUE};
+    HANDLE out = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return 0;
+    std::wstring cmd = command_line(exe, args);
+    STARTUPINFOW si = {sizeof si};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nullptr;
+    si.hStdOutput = si.hStdError = out;
+    PROCESS_INFORMATION pi = {};
+    const BOOL ok = CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                                   &block[0], dir.c_str(), &si, &pi);
+    CloseHandle(out);
+    if (!ok) return 0;
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; // and when the launcher goes
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+        AssignProcessToJobObject(job, pi.hProcess);
+    }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    s_bg_jobs[(long long)(intptr_t)pi.hProcess] = job;
+    return (long long)(intptr_t)pi.hProcess;
+}
+bool bg_running(long long h, int* code) {
+    if (code) *code = -1;
+    if (!h) return false;
+    HANDLE p = (HANDLE)(intptr_t)h;
+    if (WaitForSingleObject(p, 0) == WAIT_TIMEOUT) return true;
+    DWORD c = (DWORD)-1;
+    if (code && GetExitCodeProcess(p, &c)) *code = (int)c;
+    return false;
+}
+void bg_stop(long long h) {
+    if (!h) return;
+    auto it = s_bg_jobs.find(h);
+    HANDLE p = (HANDLE)(intptr_t)h;
+    if (it != s_bg_jobs.end() && it->second) { TerminateJobObject(it->second, 1); CloseHandle(it->second); }
+    else TerminateProcess(p, 1);
+    WaitForSingleObject(p, 2000);
+    CloseHandle(p);
+    if (it != s_bg_jobs.end()) s_bg_jobs.erase(it);
 }
 static bool s_text_input; // WM_CHAR goes to app_char
 void text_input(bool on) { s_text_input = on; }
