@@ -41,6 +41,8 @@ constexpr u32 PORT_RAM = 0x80000000u + RAM_BYTES - 0x100000;
 // The units placed by a level (PLD block 6: farmers, legionnaires, yetis, mechs ...) live in a pool of 9 places
 // (GAME 800E0F5C); custom levels may place more: 24 places of 904 bytes at PORT_RAM (recomp.cpp patches, all builds).
 const u32 NPC_UNITS = PORT_RAM, NPC_PLACES = 24;
+// BATTLE SELECT's map table with the custom levels' own battles (cdrom.cpp maps_table): 16 KB after the units
+const u32 MAPS_TABLE = PORT_RAM + 0x10000, MAPS_TABLE_BYTES = 0x4000;
 bool unit_pools_full();   // ENG 8006D3C8: no place for one more placed unit (it is left out, as when a pool is full)
 extern u8* g_ram;
 extern u8 g_scratch[1024]; // data cache used as scratchpad
@@ -234,6 +236,9 @@ bool pack_on();      // a custom level (maps/*.tbmap) is picked
 u64 extra_level_hash();
 u64 cd_dat_hash();  // BUDDIES.DAT's index and level entries as on the disc (an edited image differs)
 u32 extra_file(u32 file);
+u32 extra_rec(u32 file);   // the map whose battle records BATTLE SELECT reads for file (a custom level's own, in MAPS_TABLE)
+void maps_table();         // MNU 800CC0E4: the map table loaded; the copy with the custom levels' battles
+void cd_dat_load(u32 n);   // SYS 8003C508: BUDDIES.DAT entry n is loaded (a custom level's loading picture)
 u32 extra_type(u32 file, u32 type);
 u32 extra_last(u32 type);
 u32 extra_last_menu();

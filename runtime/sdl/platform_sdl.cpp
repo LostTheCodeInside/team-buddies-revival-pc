@@ -206,6 +206,12 @@ void platform_show_window() {
     }
 }
 
+void platform_hide_window() {
+    if (!s_window) return;
+    if (g_settings.display != DISPLAY_WINDOW) set_fullscreen(false); // it comes back as it was (platform_show_window)
+    SDL_HideWindow(s_window);
+}
+
 void platform_hold_frame() {
     sdl_submit(false); // the frame's drawing goes to the GPU as a present would send it
     platform_frame_pace();

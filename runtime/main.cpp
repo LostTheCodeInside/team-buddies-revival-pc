@@ -132,10 +132,15 @@ int main(int argc, char** argv) {
     raise_stack_limit();
 #endif
     g_base_dir = exe_dir();
+    // the launcher's map pictures may be made while a game runs: not in its log, and the settings are only read
+    bool pictures = false;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--map-pictures")) pictures = true;
+    if (pictures) g_log_path = g_base_dir + "mappics.log";
     g_ini_path = getenv("TB_INI") ? std::string(getenv("TB_INI")) : g_base_dir + "teambuddies.ini";
     const std::string& ini = g_ini_path;
     settings_load(ini);
-    if (g_settings.ai_disk_cache_clear) { // once: the switch saved back as false
+    if (g_settings.ai_disk_cache_clear && !pictures) { // once: the switch saved back as false
         ai_up::clear_disk();
         g_settings.ai_disk_cache_clear = false;
         settings_save(ini);
@@ -169,7 +174,7 @@ int main(int argc, char** argv) {
     std::string cs(cnf.begin(), cnf.end());
     if (cs.find(game_exe()) == std::string::npos)
         fatal("This disc is not Team Buddies (%s, %s).\nPlease select the correct disc image.", game_region(), game_code());
-    settings_save(ini); // the disc path is remembered only once it is known to be the game
+    if (!pictures) settings_save(ini); // the disc path is remembered only once it is known to be the game
     std::vector<u8> exe = cd_read_file(game_exe());
     if (exe.size() < 0x800) fatal("Cannot read %s from the disc", game_exe());
     // the recompiled code must match the executable on the disc
@@ -200,6 +205,9 @@ int main(int argc, char** argv) {
             fclose(f);
             return 0;
         }
+    // --map-pictures DIR: the launcher's map picker asks for each map from above (cdrom.cpp); the game ends, no window
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--map-pictures")) return cd_map_pictures(argv[i + 1]) > 0 ? 0 : 1;
     launcher_link_start(argc, argv); // before the window: --background creates it hidden
     if (!platform_init()) fatal("Cannot create the game window");
     g_renderer = nullptr;
@@ -209,7 +217,8 @@ int main(int argc, char** argv) {
     netplay_start(argc, argv, exe); // --host / --join ...: the waiting room opens while the game boots
     discord_start();
 
-    if (g_settings.skip_intro) platform_restart_hide(); // straight to the main menu: logos and movies run unseen
+    // --battle-now: straight into a battle against the computer (online_menu.cpp), the intro unseen like skip_intro
+    if (quick_battle_args(argc, argv) || g_settings.skip_intro) platform_restart_hide(); // logos and movies run unseen
     power_on(exe);
     { void platform_start_watchdog(); platform_start_watchdog(); }
     plog("starting game\n");

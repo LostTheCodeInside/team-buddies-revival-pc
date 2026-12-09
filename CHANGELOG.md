@@ -17,12 +17,19 @@
 - Online on custom levels: the host sends its level to players who lack it.
 - Texture packs: PNGs drawn in place of the game's textures, from textures/ or a .tbmap (hardware renderer).
 - Levels can place up to 24 humans and mechs and 64 units.
+- Quick battle against the computer, started from the launcher.
+- Solo room against the computer, and a map picker with a picture of every map.
+- Custom levels, format 2: their own battles, rules, unit stats, crates, music and loading picture.
+- Map covers in the launcher.
+- Online: after a battle the launcher shows the room again, and the host starts the next battle from there.
+- Online: the other players see the host's battle as it is picked (PROTO 25).
 
 ### Changed
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
 - The game opens straight at the main menu, without the logos and intro movies.
 - Online: the disc's levels are part of the disc check, so edited discs don't meet the original.
 - Loads are quicker: the drive reads the game's data 8 times as fast (PROTO 24).
+- build.bat also builds the European disc's game (TeamBuddiesEU).
 
 ## 0.11.0 - 2026-12-08
 

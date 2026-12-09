@@ -54,6 +54,7 @@ void choose_map();              // the same for a custom level (.tbmap): app_map
 bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
                 bool hide = true);
 void hide_window();             // the launcher out of the way while the game shows (game_ended brings it back)
+void show_window();             // and back in front while the game runs on unseen (between battles)
 int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args); // exit code, -1 not run
 void text_input(bool on);       // typed characters go to app_char while on (the ONLINE page's room code)
 void game_ended();              // shows the launcher again

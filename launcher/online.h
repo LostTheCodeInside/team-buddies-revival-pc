@@ -31,7 +31,10 @@ struct RoomView {
     bool heard = false;         // a state line came
     int stage = 0;              // the game's LobbyStage: 0 off, 1 searching, 2 connecting, 3 cards, 4 waiting,
                                 // 5 starting, 6 leaving, 7 failed
-    bool host = false, quick = false, can_start = false, playing = false;
+    bool host = false, quick = false, can_start = false, playing = false, solo = false; // solo: a battle against the computer
+    bool battle = false, between = false; // in a battle (the game's window up); back at BATTLE SELECT after one
+    int players = 0;                       // the session's players (the waiting room's count before it)
+    int pick[5] = {};                      // the host's battle so far: on, type, map, limit, toys
     int count = 0, me = 0, slots = 6, percent = 0;
     int slot[6] = {}, ping[6] = {-1, -1, -1, -1, -1, -1}; // LobbySlot: 0 empty, 1 joining, 2 in, 3 ready; ms
     std::string code, error;
@@ -43,10 +46,13 @@ struct BattleCatalog {
     bool have = false;
     std::vector<std::vector<std::pair<int, int>>> maps; // by map index: {record type, most players}
     std::vector<std::string> limits, toys;
-    std::vector<std::pair<int, std::string>> custom; // the custom levels' maps (TBPACKS): index, name (UTF-8)
+    struct Custom { int map; std::string name, id; };
+    std::vector<Custom> custom; // the custom levels' maps (TBPACKS): index, name (UTF-8), id
 };
 const BattleCatalog& room_battles();
+void room_battles_feed(const char* line); // test harness: TBMAPS / TBTEXT / TBPACKS as the game sends them
 int room_link_open();                 // a local port for the game's --control; 0: none
 bool room_link_poll(RoomView& v);     // the newest state line, if any came (true)
 void room_link_send(const char* cmd); // "start", "leave", "emote N"
 void room_link_close();
+std::string room_bye();               // why the game's session ended, as it said ("": it did not)

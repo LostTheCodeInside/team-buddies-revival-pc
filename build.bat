@@ -8,12 +8,20 @@ rem   build.bat sdl        test build: the SDL3 platform layer and SDL GPU (Vulk
 rem                        as build\TeamBuddiesSDL.exe (not shipped; needs the recompiled game code)
 rem The disc image is looked up next to this folder ("..\Team Buddies.cue") unless DISC is set. GEN (the recompiled
 rem code's folder, default generated), RECOMP_FLAGS (e.g. --no-patches) and SEEDS (the hand-written seeds file,
-rem default extra_seeds.txt) can be set too; the build output always goes to build\ (the European disc: docs/BUILDING.md).
+rem default extra_seeds.txt) and GAME (the game's file name: TeamBuddiesEU for the European disc, which the launcher
+rem starts for that disc) can be set too; the build output always goes to build\, so the two games can share it
+rem (docs/BUILDING.md).
 setlocal enabledelayedexpansion
 set ROOT=%~dp0
 if "%DISC%"=="" set "DISC=%ROOT%..\Team Buddies.cue"
 if "%GEN%"=="" set "GEN=%ROOT%generated"
 if "%SEEDS%"=="" set "SEEDS=%ROOT%extra_seeds.txt"
+if "%GAME%"=="" set "GAME=TeamBuddies"
+rem the objects of the runtime and of the recompiled code, per game
+set "OBJ=%ROOT%build\obj"
+set "GENOBJ=%ROOT%build\gen"
+if /i not "%GAME%"=="TeamBuddies" set "OBJ=%ROOT%build\obj-%GAME%"
+if /i not "%GAME%"=="TeamBuddies" set "GENOBJ=%ROOT%build\gen-%GAME%"
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VSDIR=%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools"
@@ -23,8 +31,8 @@ call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
 where cl >nul 2>nul || (echo cl.exe not found & exit /b 1)
 
 if not exist "%ROOT%build" mkdir "%ROOT%build"
-if not exist "%ROOT%build\obj" mkdir "%ROOT%build\obj"
-if not exist "%ROOT%build\gen" mkdir "%ROOT%build\gen"
+if not exist "%OBJ%" mkdir "%OBJ%"
+if not exist "%GENOBJ%" mkdir "%GENOBJ%"
 if not exist "%GEN%" mkdir "%GEN%"
 
 set CFLAGS=/nologo /std:c++17 /EHsc /O2 /Z7 /bigobj /utf-8 /W3 /wd4100 /wd4244 /wd4267 /wd4996 /DNDEBUG /I"%ROOT%runtime" /I"%GEN%"
@@ -34,7 +42,7 @@ if /i "%1"=="launcher" goto launcher
 if /i "%1"=="sdl" goto sdl
 
 echo === building recompiler
-cl %CFLAGS% "%ROOT%recomp\recomp.cpp" /Fo"%ROOT%build\obj\\" /Fe"%ROOT%build\recomp.exe" || exit /b 1
+cl %CFLAGS% "%ROOT%recomp\recomp.cpp" /Fo"%OBJ%\\" /Fe"%ROOT%build\recomp.exe" || exit /b 1
 
 echo === recompiling game code from "%DISC%"
 del /q "%GEN%\*.cpp" 2>nul
@@ -45,23 +53,23 @@ if exist "%ROOT%build\misses.txt" if /i not "%1"=="misses" echo note: build\miss
 "%ROOT%build\recomp.exe" %RECOMP_FLAGS% "%DISC%" "%GEN%" !SEEDARGS! || exit /b 1
 
 echo === compiling recompiled code (this takes a while)
-del /q "%ROOT%build\gen\*.obj" 2>nul
-cl %CFLAGS% /MP /c "%GEN%\*.cpp" /Fo"%ROOT%build\gen\\" || exit /b 1
+del /q "%GENOBJ%\*.obj" 2>nul
+cl %CFLAGS% /MP /c "%GEN%\*.cpp" /Fo"%GENOBJ%\\" || exit /b 1
 
 :runtime
 call :shaders || exit /b 1
 echo === compiling runtime
-cl %CFLAGS% /I"%ROOT%third_party\SDL3\include" /MP /c "%ROOT%runtime\*.cpp" /Fo"%ROOT%build\obj\\" || exit /b 1
-del /q "%ROOT%build\obj\recomp.obj" 2>nul
+cl %CFLAGS% /I"%ROOT%third_party\SDL3\include" /MP /c "%ROOT%runtime\*.cpp" /Fo"%OBJ%\\" || exit /b 1
+del /q "%OBJ%\recomp.obj" 2>nul
 
 rc /nologo /fo "%ROOT%build\game.res" "%ROOT%runtime\game.rc" || exit /b 1
 
 echo === linking
 rem /PDBALTPATH: the exe names only its .pdb file, not the folder it was built in
-link /nologo /DEBUG /PDBALTPATH:%%_PDB%% /OUT:"%ROOT%build\TeamBuddies.exe" /STACK:33554432 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /MANIFEST:EMBED /MANIFESTINPUT:"%ROOT%runtime\game.manifest" "%ROOT%build\obj\*.obj" "%ROOT%build\gen\*.obj" "%ROOT%build\game.res" "%ROOT%third_party\SDL3\lib\x64\SDL3.lib" || exit /b 1
+link /nologo /DEBUG /PDBALTPATH:%%_PDB%% /OUT:"%ROOT%build\%GAME%.exe" /STACK:33554432 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /MANIFEST:EMBED /MANIFESTINPUT:"%ROOT%runtime\game.manifest" "%OBJ%\*.obj" "%GENOBJ%\*.obj" "%ROOT%build\game.res" "%ROOT%third_party\SDL3\lib\x64\SDL3.lib" || exit /b 1
 rem only when newer: the launcher or the game may have the old one open, and copying over it fails
 xcopy /d /y /q "%ROOT%third_party\SDL3\lib\x64\SDL3.dll" "%ROOT%build\" >nul || exit /b 1
-echo === done: %ROOT%build\TeamBuddies.exe
+echo === done: %ROOT%build\%GAME%.exe
 
 :launcher
 echo === building launcher
@@ -87,7 +95,7 @@ for %%f in ("%ROOT%runtime\*.cpp") do (
 for %%f in ("%ROOT%runtime\sdl\*.cpp") do set SDLSRC=!SDLSRC! "%%f"
 cl %CFLAGS% /I"%ROOT%third_party\SDL3\include" /MP /c !SDLSRC! /Fo"%ROOT%build\sdl\\" || exit /b 1
 rc /nologo /fo "%ROOT%build\game.res" "%ROOT%runtime\game.rc" || exit /b 1
-link /nologo /DEBUG /PDBALTPATH:%%_PDB%% /OUT:"%ROOT%build\TeamBuddiesSDL.exe" /STACK:33554432 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /MANIFEST:EMBED "%ROOT%build\sdl\*.obj" "%ROOT%build\gen\*.obj" "%ROOT%build\game.res" "%ROOT%third_party\SDL3\lib\x64\SDL3.lib" user32.lib || exit /b 1
+link /nologo /DEBUG /PDBALTPATH:%%_PDB%% /OUT:"%ROOT%build\TeamBuddiesSDL.exe" /STACK:33554432 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /MANIFEST:EMBED "%ROOT%build\sdl\*.obj" "%GENOBJ%\*.obj" "%ROOT%build\game.res" "%ROOT%third_party\SDL3\lib\x64\SDL3.lib" user32.lib || exit /b 1
 xcopy /d /y /q "%ROOT%third_party\SDL3\lib\x64\SDL3.dll" "%ROOT%build\" >nul || exit /b 1
 echo === done: %ROOT%build\TeamBuddiesSDL.exe
 exit /b 0
