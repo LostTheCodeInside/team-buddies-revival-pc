@@ -30,7 +30,7 @@ and libcrypto only when it updates.
 ./build.sh launcher   # rebuild only the launcher
 ```
 
-`DISC`, `OUT` (default `build-linux/`), `GEN`, `RECOMP_FLAGS`, `SEEDS`, `CXX` and `JOBS` can be set. The game links its C++ runtime in and
+`DISC`, `OUT` (default `build-linux/`), `GEN`, `RECOMP_FLAGS`, `SEEDS`, `GAME`, `CXX` and `JOBS` can be set. The game links its C++ runtime in and
 finds `libSDL3.so.0` next to itself, so the build folder runs as it is.
 
 **macOS (Apple Silicon):** Xcode command line tools and `brew install sdl3 molten-vk` (or `SDL3_DIR` = SDL3's
@@ -45,7 +45,7 @@ for updates it uses the system's libcurl, CommonCrypto and Security.framework.
 ```
 
 `DISC`, `OUT` (default `build-macos/`), `GEN` (the recompiled code, default `generated/`), `RECOMP_FLAGS`,
-`SEEDS` (default `extra_seeds.txt`), `CXX` and `JOBS` can be set. `libSDL3.0.dylib` and `libMoltenVK.dylib`
+`SEEDS` (default `extra_seeds.txt`), `GAME`, `CXX` and `JOBS` can be set. `libSDL3.0.dylib` and `libMoltenVK.dylib`
 are copied next to the game and everything is signed ad hoc (not notarized). It builds with `-ffp-contract=off`
 so arm64 rounds floats like x86 and online play stays in step with Windows and Linux.
 
@@ -58,13 +58,19 @@ recompiled code names (`game_exe()`, `game_code()` in `rec.h`: the saves go to `
 at the PAL rate (the display mode the game sets picks 314 lines of 2168 cycles, 49.75 Hz, or NTSC's 263 of 2152).
 
 ```
-SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-pal OUT=$PWD/build-macos-pal \
+GAME=TeamBuddiesEU SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-pal \
     DISC="path/to/Team Buddies (Europe) (En,Es,It).cue" ./build_mac.sh
 ```
 
-The same with `./build.sh` (`OUT=$PWD/build-linux-pal`) on Linux, and on Windows `set SEEDS=extra_seeds_pal.txt`,
-`set GEN=generated-pal` and `set DISC=...` before `build.bat` (its output always goes to `build\`, so a USA build
-and a European one take turns there).
+`GAME` names the game's file: `TeamBuddiesEU` goes next to the USA build's `TeamBuddies` in the same folder (its
+objects in `obj-TeamBuddiesEU/` and `gen-TeamBuddiesEU/`), with one launcher and one `teambuddies.ini` for both.
+The launcher reads which disc the chosen `.cue` is and starts `TeamBuddies` for the USA disc and `TeamBuddiesEU`
+for the European one (it says so when that game is not in the folder). `misses.txt` is shared by the two games:
+keep `./build_mac.sh misses` to one of them at a time.
+
+The same with `./build.sh` on Linux. On Windows `set SEEDS=extra_seeds_pal.txt`, `set GEN=generated-pal` and
+`set DISC=...` before `build.bat`: it has no `GAME` yet and its output always goes to `build\`, so a USA build
+and a European one take turns there (name the European one `TeamBuddiesEU.exe` by hand for the launcher).
 
 `extra_seeds_pal.txt` holds the code the recompiler misses on that disc, like `extra_seeds.txt` for the USA one.
 `RECOMP_FLAGS=--no-patches` recompiles a disc plain, without any patch table (also a build of the game that has
@@ -83,11 +89,12 @@ its own tables, `region_sces01923.inc` in `recomp/` and `runtime/`, made by the 
 `extra_seeds_pal.txt`, its saves in `savedata/SCES-01923/`, and its level block starts at entry 473:
 
 ```
-SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-sces01923 OUT=$PWD/build-linux-sces01923 \
+GAME=TeamBuddiesEU2 SEEDS=$PWD/extra_seeds_pal.txt GEN=$PWD/generated-sces01923 \
     DISC="path/to/Team Buddies (Europe) (En,Fr,De).cue" ./build.sh
 ```
 
-It plays online only with the same disc.
+`TeamBuddiesEU2` is the name the launcher starts for this disc, next to the other two. It plays online only with the
+same disc. Its language screen still shows: the launcher's language setting is SCES-02986's alone for now.
 
 **Shaders:** `runtime/shaders/*.hlsl` are the one source of both renderers. After editing them run
 `python tools/build_shaders.py`: it writes the HLSL includes that Direct3D 11 compiles at start and the

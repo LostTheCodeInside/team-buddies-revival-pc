@@ -1,0 +1,241 @@
+// launcher_link.cpp - the launcher's ONLINE page and a game it started in the background (launcher/online.cpp).
+// --background: the game boots without showing its window and without sound, runs the waiting room as usual
+// (netplay.cpp) and shows its window when the session's match begins (its first lockstep frame).
+// --control PORT: every 250 ms (and at once when it changes) the waiting room's state goes as one line of text to
+// 127.0.0.1:PORT, the launcher's socket; the launcher answers with commands: "start" (the host's START), "leave"
+// (the waiting room or the session), "emote N". Only datagrams from 127.0.0.1:PORT are read.
+// State line: "TBROOM 1 stage=N host=0|1 quick=0|1 code=ABCDE count=N me=N slots=N percent=N start=0|1
+// playing=0|1 slot=a,b,c,d,e,f ping=a,b,c,d,e,f names=a,b,c,d,e,f error=text" (error last: the rest of the line;
+// names: each player's nickname in hex, empty when it chose none).
+// The battles, once the menus have them (every 2 s): "TBMAPS 1 map:type/most,type/most;map:..." (BATTLE SELECT's maps:
+// each record's battle type as the records hold it and the most players) and "TBTEXT 1 limits=a|b|.. toys=a|b|.."
+// (the rows' words in the game's text, its language). The host's launcher answers with "battle TYPE MAP LIMIT TOYS"
+// (netplay_set_battle: it comes with START) or "battle off", and "rules RADAR STATS" (netplay_set_rules: the host's
+// rules for the match, MatchRules). With a battle from the launcher the window waits for the
+// battle itself (the GAME overlay), not just the first frame of the match.
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")
+#endif
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include "psx.h"
+#include "region.h"
+#include "platform_common.h"
+
+#ifdef _WIN32
+typedef SOCKET LinkSock;
+static const LinkSock NO_SOCK = INVALID_SOCKET;
+static void sock_close(LinkSock s) { closesocket(s); }
+#else
+typedef int LinkSock;
+static const LinkSock NO_SOCK = -1;
+static void sock_close(LinkSock s) { close(s); }
+#endif
+
+namespace {
+bool s_background = false;   // the window is not shown yet
+LinkSock s_sock = NO_SOCK;
+sockaddr_in s_to = {};
+std::string s_last;          // the state line sent last
+long long s_sent_ms = 0;
+long long s_maps_ms = 0;     // the battles were sent then
+
+const u32 MAP_FILE = ra(0x800CDBB4u); // -> BATTLE SELECT's maps (six.cpp six_menu_maps): +4 per map a u16 count and
+                                      // a u16 first record; records of 4 bytes (most players, battle type, u16 level)
+const u32 STRINGS = ra(0x80046B14u);  // -> the game's text, by byte offset (online_menu.cpp)
+const u32 TXT_LIMITS = 640, TXT_TOYS = 660; // the limits (5) and the toys (25), 4 bytes apart
+const int MAPS_MOST = 48;             // the game's 46 and the port's two extra maps (cdrom.cpp)
+
+std::string game_word(u32 off) {
+    const u32 t = mem_read32(STRINGS);
+    if ((t & 0x1FFFFF) == 0 || (t & 0x1FFFFF) >= 0x1FF000) return "";
+    const u32 a = mem_read32(t + off) & 0x1FFFFF;
+    std::string s;
+    for (u32 i = 0; a && i < 24; i++) {
+        const u8 ch = g_ram[(a + i) & 0x1FFFFF];
+        if (!ch) break;
+        if (ch == ' ' || ch == '\n') s += '_';                     // a space, or the line break of a two-line word
+        else if (ch >= 32 && ch < 127 && ch != '|') s += (char)ch; // the rest (control bytes, accents) left out
+    }
+    return s;
+}
+
+// BATTLE SELECT's maps and the rows' words, if the menus have them in memory
+std::string maps_lines() {
+    const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
+    if (!a || a >= 0x1FF000) return "";
+    const u32 t = 0x80000000u | a;
+    std::string m = "TBMAPS 1 ";
+    for (int k = 0; k < MAPS_MOST; k++) {
+        const u32 n = mem_read16(t + 4 + 4 * k), first = mem_read16(t + 6 + 4 * k);
+        if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) continue;
+        std::string recs;
+        for (u32 r = 0; r < n; r++) {
+            const u32 at = t + (first + r) * 4;
+            recs += (recs.empty() ? "" : ",") + std::to_string(mem_read8(at + 1)) + "/" + std::to_string(mem_read8(at));
+        }
+        m += std::to_string(k) + ":" + recs + ";";
+    }
+    std::string w = "TBTEXT 1 limits=";
+    for (int i = 0; i < 5; i++) w += (i ? "|" : "") + game_word(TXT_LIMITS + 4 * i);
+    w += " toys=";
+    for (int i = 0; i < 25; i++) w += (i ? "|" : "") + game_word(TXT_TOYS + 4 * i);
+    return m + "\n" + w;
+}
+
+} // namespace
+
+// netplay.cpp, at the host's START: does the battle from the launcher fit the room's players as they are now (someone
+// may have come in after the launcher last sent it)? The rule of the launcher's map list (app.cpp map_fits): a record
+// of the battle type for at least that many players (exactly that many for the Bomb Ball maps), the menus counting at
+// most four (six.cpp: with 5 or 6 the match takes them all), and Battle Hill's Death Match for 3 to 6 too
+// (six_menu_maps). No maps in memory: nothing to check against, it goes as picked.
+bool launcher_battle_fits(const BattleSetup& b, int players) {
+    static const int k_record_type[4] = {1, 4, 3, 2};
+    const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
+    if (!b.on || !a || a >= 0x1FF000 || b.type > 3 || b.map >= MAPS_MOST) return true;
+    const u32 t = 0x80000000u | a, n = mem_read16(t + 4 + 4 * b.map), first = mem_read16(t + 6 + 4 * b.map);
+    if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) return false;
+    const int want = (std::min)(players, 4), type = k_record_type[b.type];
+    const bool exact = b.map == 34 || b.map == 42 || b.map == 43 || b.map == 44;
+    for (u32 r = 0; r < n; r++) {
+        const u32 at = t + (first + r) * 4;
+        const int most = mem_read8(at), rt = mem_read8(at + 1);
+        if (rt != type) continue;
+        if (b.map == 0 && rt == 1 && players >= 2 && players <= 6) return true; // Battle Hill's Death Match
+        if (exact ? most == want : most >= want) return true;
+    }
+    return false;
+}
+
+namespace {
+long long now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+std::string state_line() {
+    const LobbyInfo L = netplay_lobby();
+    const bool playing = netplay_active() && !s_background;
+    char head[256];
+    snprintf(head, sizeof head, "TBROOM 1 stage=%d host=%d quick=%d code=%s count=%d me=%d slots=%d percent=%d start=%d playing=%d",
+             (int)L.stage, L.host ? 1 : 0, L.quick ? 1 : 0, L.code.empty() ? "-" : L.code.c_str(), L.count, L.me, L.slots,
+             L.percent, L.can_start ? 1 : 0, playing ? 1 : 0);
+    std::string s = head;
+    s += " slot=";
+    for (int k = 0; k < 6; k++) s += std::to_string(L.slot[k]) + (k < 5 ? "," : "");
+    s += " ping=";
+    for (int k = 0; k < 6; k++) s += std::to_string(L.ping[k]) + (k < 5 ? "," : "");
+    s += " names=";
+    for (int k = 0; k < 6; k++) {
+        for (unsigned char ch : L.name[k]) {
+            char hx[3];
+            snprintf(hx, sizeof hx, "%02x", ch);
+            s += hx;
+        }
+        if (k < 5) s += ",";
+    }
+    std::string err = L.error.empty() ? L.note : L.error;
+    for (char& ch : err) if (ch == '\n' || ch == '\r') ch = ' ';
+    s += " error=" + err;
+    return s;
+}
+
+void command(const std::string& c) {
+    plog("launcher: %s\n", c.c_str());
+    if (c == "start") netplay_lobby_start();
+    else if (c == "leave") {
+        if (netplay_lobby().stage != LOBBY_OFF) netplay_lobby_leave(); // --exit-after-session: the game ends
+        else if (!netplay_leave()) platform_request_quit();
+    } else if (c.compare(0, 6, "emote ") == 0) netplay_emote(atoi(c.c_str() + 6));
+    else if (c == "battle off") netplay_set_battle(BattleSetup{});
+    else if (c.compare(0, 7, "battle ") == 0) {
+        int t = 0, m = 0, l = 1, y = 0;
+        if (sscanf(c.c_str() + 7, "%d %d %d %d", &t, &m, &l, &y) == 4 && t >= 0 && t < 4 && m >= 0 && m < MAPS_MOST &&
+            l >= 0 && l < 5 && y >= 0 && y < 25)
+            netplay_set_battle(BattleSetup{1, (u8)t, (u8)m, (u8)l, (u8)y});
+    } else if (c.compare(0, 6, "rules ") == 0) {
+        int r = 1, s = 0;
+        if (sscanf(c.c_str() + 6, "%d %d", &r, &s) == 2 && r >= 0 && r <= 2 && s >= 0 && s <= 1)
+            netplay_set_rules(MatchRules{(u8)r, (u8)s});
+    }
+}
+} // namespace
+
+void launcher_link_start(int argc, char** argv) {
+    int port = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--background")) s_background = true;
+        else if (!strcmp(argv[i], "--control") && i + 1 < argc) port = atoi(argv[++i]);
+    }
+    if (port <= 0 || port > 65535) return;
+#ifdef _WIN32
+    WSADATA wd;
+    if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) return;
+#endif
+    s_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s_sock == NO_SOCK) return;
+#ifdef _WIN32
+    u_long nb = 1;
+    ioctlsocket(s_sock, FIONBIO, &nb);
+#else
+    fcntl(s_sock, F_SETFL, fcntl(s_sock, F_GETFL, 0) | O_NONBLOCK);
+#endif
+    s_to.sin_family = AF_INET;
+    s_to.sin_port = htons((u16)port);
+    s_to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    plog("launcher: the waiting room goes to the launcher (port %d)%s\n", port, s_background ? ", the window waits for the match" : "");
+}
+
+bool launcher_background() { return s_background; }
+
+// every frame, on the game thread: the window once the match begins; the state out, the commands in
+void launcher_link_tick() {
+    // the window: at the match's first frame, or with a battle from the launcher once the battle has loaded
+    if (s_background && netplay_active() && !netplay_warping() &&
+        (!netplay_battle().on || rec_loaded_overlays().find("GAME") != std::string::npos)) {
+        s_background = false;
+        plog("launcher: the match begins: the window shows\n");
+        platform_show_window();
+    }
+    if (s_sock == NO_SOCK) return;
+    char buf[256];
+    for (;;) {
+        sockaddr_in from = {};
+        socklen_t fl = sizeof from;
+        const int n = (int)recvfrom(s_sock, buf, sizeof buf - 1, 0, (sockaddr*)&from, &fl);
+        if (n <= 0) break;
+        if (from.sin_addr.s_addr != s_to.sin_addr.s_addr || from.sin_port != s_to.sin_port) continue;
+        buf[n] = 0;
+        command(buf);
+    }
+    const long long t = now_ms();
+    if (!netplay_active() && t - s_maps_ms >= 2000) { // the battles, for the launcher's choice
+        s_maps_ms = t;
+        const std::string ml = maps_lines();
+        if (!ml.empty()) {
+            const size_t nl = ml.find('\n');
+            sendto(s_sock, ml.data(), (int)nl, 0, (const sockaddr*)&s_to, sizeof s_to);
+            sendto(s_sock, ml.data() + nl + 1, (int)(ml.size() - nl - 1), 0, (const sockaddr*)&s_to, sizeof s_to);
+        }
+    }
+    const std::string s = state_line();
+    if (s == s_last && t - s_sent_ms < 250) return;
+    s_last = s;
+    s_sent_ms = t;
+    sendto(s_sock, s.data(), (int)s.size(), 0, (const sockaddr*)&s_to, sizeof s_to);
+}

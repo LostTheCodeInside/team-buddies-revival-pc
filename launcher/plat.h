@@ -47,14 +47,21 @@ void screen_modes(int& desk_w, int& desk_h, std::vector<std::pair<int, int>>& si
 void open_folder(const std::wstring& dir);
 void open_url(const std::wstring& url);
 void choose_disc();             // a file dialog: app_disc_chosen(path) once one is picked
-bool start_game(const std::wstring& exe, const std::wstring& dir, std::wstring& err); // hides the launcher; app_game_exited(code)
+// app_game_exited(code) once it ends. args: the game's command line after its name (the ONLINE page's --code ABCDE,
+// --background ...). hide: the launcher hides at once (the ONLINE page's background game: when its match begins,
+// hide_window)
+bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
+                bool hide = true);
+void hide_window();             // the launcher out of the way while the game shows (game_ended brings it back)
+int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args); // exit code, -1 not run
+void text_input(bool on);       // typed characters go to app_char while on (the ONLINE page's room code)
 void game_ended();              // shows the launcher again
 bool restart_updated(const std::wstring& dir); // starts the newly installed launcher with --updated; false if it couldn't
 void quit();                    // closes for good (after restart_updated)
 } // namespace plat
 
 // app.cpp, called by the platform layer
-enum AppMsg { MSG_GAME_EXITED = 1, MSG_UPDATE_CHECKED, MSG_UPDATE_INSTALLED };
+enum AppMsg { MSG_GAME_EXITED = 1, MSG_UPDATE_CHECKED, MSG_UPDATE_INSTALLED, MSG_ONLINE };
 struct AppStart {
     std::wstring dir;   // the launcher's folder (ends in the separator)
     std::string ini;    // teambuddies.ini
@@ -77,5 +84,6 @@ bool app_key_nav(int key);
 bool app_key_capture(int key, bool escape);
 bool app_can_close();
 void app_disc_chosen(const std::wstring& path);
+void app_char(wchar_t c);  // a typed character while plat::text_input is on; L'\b' = Backspace
 void app_shots(const std::wstring& dir); // test harness: every page to PNGs
 void app_shutdown();

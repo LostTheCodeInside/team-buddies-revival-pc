@@ -186,6 +186,19 @@ int main(int argc, char** argv) {
         if (bad) fatal("This disc image does not match the recompiled game (%d/%d functions differ).", bad, checked);
     }
 
+    // --online-ids FILE: the launcher's ONLINE page asks the server for the rooms of this game build and disc; their
+    // fingerprints go to FILE ("build disc", 16 hex digits each) and the game ends, with no window
+    for (int i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--online-ids")) {
+            u64 build, disc;
+            netplay_ids(exe, build, disc);
+            FILE* f = fopen(argv[i + 1], "w");
+            if (!f) return 1;
+            fprintf(f, "%016llx %016llx\n", (unsigned long long)build, (unsigned long long)disc);
+            fclose(f);
+            return 0;
+        }
+    launcher_link_start(argc, argv); // before the window: --background creates it hidden
     if (!platform_init()) fatal("Cannot create the game window");
     g_renderer = nullptr;
     icon_atlas_build(); // keyboard / Xbox button glyphs
@@ -194,6 +207,7 @@ int main(int argc, char** argv) {
     netplay_start(argc, argv, exe); // --host / --join ...: the waiting room opens while the game boots
     discord_start();
 
+    if (g_settings.skip_intro) platform_restart_hide(); // straight to the main menu: logos and movies run unseen
     power_on(exe);
     { void platform_start_watchdog(); platform_start_watchdog(); }
     plog("starting game\n");

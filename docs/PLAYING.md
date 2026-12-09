@@ -63,13 +63,17 @@ The launcher's Settings page writes these; the file can also be edited by hand.
 | `volume` | 0–200 (percent): 100 is the original loudness; above it is louder, with the loudest peaks rounded off instead of crackling |
 | `vibration` | controller rumble |
 | `analog_stick` | `true` / `false`: the controller works as a DualShock in analog mode, so the left stick walks in any direction (default `true`); `false`: 8 directions, the stick works like the d-pad. Online the host's setting counts for every player |
-| `skip_intro` | tap Start through the logos, intro movies and title at boot |
+| `skip_intro` | `true` / `false`: the game opens at the main menu, the logos and intro movies are neither shown nor heard (default `true`; the European disc still asks for the language) |
+| `language` | the European disc's language: `english`, `italian` or `spanish` (the game starts in it, its language screen is not shown; default `english`), or `ask` (the screen asks at every start). Online every player's game is in English |
 | `fast_loading` | `true` / `false`: loading screens run as fast as the PC allows, online too (default `true`) |
 | `check_updates` | `true` / `false`: the launcher asks GitHub for a newer release when it opens; "Update now" installs a signed one and keeps settings and saves |
 | `discord_presence` | `true` / `false`: Discord shows that you're playing and where (menus, story map, battle, a movie); needs the Discord app running on the same PC |
 | `button_icons` | `auto` (prompts follow the device used last), `playstation`, `xbox`, `keyboard` |
 | `key_<button>`, `pad_<button>` | what presses each PlayStation button (`up`, `down`, `left`, `right`, `cross`, `circle`, `square`, `triangle`, `l1`, `r1`, `l2`, `r2`, `start`, `select`, `l3`, `r3`) and `fast_forward`: `key_` takes up to two keys, comma-separated (`Z`, `Space`, `Page Down`, `Num 5`, `Left Shift`, ...; `none` = no key), `pad_` one controller button (`south`, `east`, `west`, `north`, `back`, `start`, `left_shoulder`, `right_trigger`, `dpad_up`, ...; `none`). A value the game doesn't know keeps the default. The launcher's Buttons tab (Settings) sets all but `fast_forward` |
 | `online_address`, `online_port` | last host joined and UDP port (ONLINE menu, F9 dialog) |
+| `nickname` | the name the other online players see (up to 15 characters; empty = Player N) |
+| `online_radar` | a room you host: `bases` (default: the map, every team's base and your own buddies, not the other players'), `all` (everything the game draws on it) or `off` (no radar for anyone) |
+| `online_stats` | a room you host: `true` shows every player's health and buddies in the player list, `false` (default) only each player's own |
 | `match_server` | matchmaking server (`host[:port]`, default port 7847) for Quick Match and room codes; default: the project's public server; empty = direct play only |
 | `log_level` | 0 = errors only, 1 = warnings (default), 2 = live status log + console window |
 
@@ -114,7 +118,16 @@ can't be reached, a *PRIVATE* room opens without a code and says why; friends th
 
 F9 opens the same choice as a window (on Linux the address is asked by `zenity` or `kdialog`). Command line:
 `--quick [port]`, `--room [port]`, `--listed [port]`, `--code <CODE>`, `--host [port]`, `--join <address>[:port]`,
-`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames).
+`--server <host[:port]>` (overrides `match_server`), `--delay N` (input delay, up to 15 frames),
+`--exit-after-session` (leaving the waiting room or the session closes the game instead of restarting it offline).
+
+The launcher's *Online* page does the same with the mouse and keyboard: Quick Match, a new public or private room,
+a room code to type, and the open rooms of the server for your disc, each with a Join button. The game opens in
+that room's waiting room, and the launcher comes back once you leave it or the session ends. The waiting room itself
+shows in the launcher (the game runs it unseen): the room code, the players, quick chat, and for the host the battle
+(type, map, limit and toys, the maps that fit the room's players), the rules (radar, the others' health and buddies)
+and *Start match*. Every player's game then goes
+through BATTLE SELECT and TEAM SELECT by itself and opens in the battle.
 
 ### Waiting room
 
@@ -154,9 +167,12 @@ seconds.
 - Battle Hill with 3 or more teams has its bases further apart than the original, which was made for 2.
   With 2 teams it is the original map.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
-- Each PC shows only its own player, full screen. The radar map shows your own base and buddies, but not the
-  other teams' bases or the other players' buddies; it is round and turns red while your base is under attack.
-  With 3 or more players the HUD looks like the 2-player one.
+- Each PC shows only its own player, full screen. The radar map is round and turns red while your base is under
+  attack. The host picks what it shows in the launcher's waiting room (`online_radar`): the map and every team's
+  base with your own buddies, not the other players' (default), everything, or no radar at all. With 3 or more
+  players the HUD looks like the 2-player one.
+- With the modern HUD a player list in the bottom-right corner shows every player's team colour, nickname and ping,
+  and your own health and buddies; the others' too if the host allows it (`online_stats`).
 
 ### Connections
 

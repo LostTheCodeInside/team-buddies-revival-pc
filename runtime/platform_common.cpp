@@ -308,6 +308,7 @@ void platform_loading_sound(const s16* stereo, int frames) {
 // keeps a third of it (the target below) full of its silence, so the first sound after it does not meet an empty
 // queue (a crackle).
 bool platform_audio_take(int queued, int most) {
+    if (launcher_background()) return false; // the launcher's waiting room: the game is not heard until the match
     if (!s_fast) return queued < most;
     return s_loading && queued < (s_load_sound ? most : most / 3);
 }
@@ -358,26 +359,36 @@ bool platform_loading_hold() {
     return false;
 }
 
-// ---------------------------------------------------------------- the restart after a session
+// ---------------------------------------------------------------- the way to the main menu, unseen
 // Leaving a session restarts the game (its memory, settings and cards were the session's) and HOME then opens the
 // ONLINE screen by itself (online_menu_reopen). The way there (boot and title, about 1400 frames) runs like a
 // session's first frames: unpaced, silent and unseen. The window keeps its last picture for a moment and then shows
 // the ONLINE screen, so leaving looks like going back a screen. Meanwhile the pads are let go and the intro is
 // skipped (taps of Start, whatever the setting). RESTART_MOST frames at most: past them the game shows as it is.
+// With skip_intro the start of the program runs the same way (main.cpp), up to HOME: no logo or movie is seen, the
+// window is black for a moment and then shows the main menu. The European disc asks for the language on the way
+// (the LNG overlay) unless language picks one (rt_language): that screen waits for the player, so it is shown, at
+// the game's pace and with the pads.
 static const int RESTART_MOST = 3000;
 static int s_restart_left;     // frames still to run unseen (0: not hiding)
+static bool s_restart_wait;    // a screen that waits for the player is up: shown, the count stands still
 static long long s_restart_t0; // when it began
 void platform_restart_hide() {
     s_restart_left = RESTART_MOST;
+    s_restart_wait = false;
     s_restart_t0 = plat_ticks();
 }
 void platform_restart_shown() {
     if (!s_restart_left) return;
-    plog("restart: the ONLINE screen after %d frames, %lld ms\n", RESTART_MOST - s_restart_left,
+    plog("restart: the main menu after %d frames, %lld ms\n", RESTART_MOST - s_restart_left,
          s_freq ? (plat_ticks() - s_restart_t0) * 1000 / s_freq : 0LL);
     s_restart_left = 0;
+    s_restart_wait = false;
 }
-bool platform_restart_hidden() { return s_restart_left > 0; }
+bool platform_restart_hidden() { return s_restart_left > 0 && !s_restart_wait; }
+
+// language (settings.h); a session's games all take English, so they compute the same
+int rt_language() { return netplay_active() ? 0 : g_settings.language; }
 
 // netplay, a machine ahead of the others: the frames to come are due this much later
 void platform_pace_shift(int us) { if (s_freq) s_next += s_freq * us / 1000000; }
@@ -645,8 +656,12 @@ void poll_input() {
     const bool turbo = turbo_until == 1 || (long long)g_dbg_frames < turbo_until;
     // online: everyone runs at real speed, but for a session's unseen first frames and its loads
     loading_tick();
-    if (s_restart_left > 0 && --s_restart_left == 0) plog("restart: shown before the ONLINE screen came\n");
-    s_fast = netplay_warping() || netplay_rushing() || s_restart_left > 0 || s_loading ||
+    if (s_restart_left > 0 && netplay_active()) s_restart_left = 0; // a session began on the way: its start is its own
+    if (s_restart_left > 0) {
+        s_restart_wait = rt_language() < 0 && rec_loaded_overlays() == "LNG";
+        if (!s_restart_wait && --s_restart_left == 0) plog("restart: shown before the main menu came\n");
+    }
+    s_fast = netplay_warping() || netplay_rushing() || platform_restart_hidden() || s_loading ||
              (!netplay_active() && (turbo || (focus && (bind_key_held(BA_FAST) || g_pad_fast))));
 
     // scripted input for automated testing: TB_INPUT="600=start;640=;900=cross" (pad 1), TB_INPUT2..4 (pads 2-4);
@@ -726,7 +741,7 @@ void poll_input() {
         g_pads[pad].rx = cur ? cur->st[2] : 0x80;
         g_pads[pad].ry = cur ? cur->st[3] : 0x80;
     }
-    if (s_restart_left > 0) // the restart after a session: nothing pressed on the way to the ONLINE screen
+    if (platform_restart_hidden()) // the way to the main menu, unseen: nothing pressed
         for (PadState& p : g_pads) { p.buttons = 0; p.lx = p.ly = p.rx = p.ry = 0x80; }
     // skip_intro: tap Start while the boot logos and intro movies (24-bit MDEC frames) play. Ends once a
     // non-movie screen has stayed up for 7 s after a movie (the title), or 60 s after boot. Online the taps
@@ -739,11 +754,13 @@ void poll_input() {
             intro_phase = 1;
             intro_quiet = 0;
             if (intro_tick++ % 16 < 6) g_pads[0].buttons |= PAD_START;
+        } else if (s_restart_left > 0) { // on the unseen way to the main menu: its movies are all tapped through
         } else if ((intro_phase == 1 && ++intro_quiet > 420) || frame > 3600) {
             intro_phase = 2;
         }
     }
     netplay_sync(); // online: replaces the pads with both players' input for this frame
+    launcher_link_tick();
     discord_tick();
 }
 

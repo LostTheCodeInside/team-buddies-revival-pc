@@ -1,0 +1,51 @@
+// online.h - the launcher's ONLINE page asks the matchmaking server (server/tbmatch, protocol in
+// server/tbmatch_proto.h) for its listed rooms, as the game's ROOM LIST does (runtime/netplay.cpp): LIST every 2 s
+// from a thread of its own while the page is open, answered with ROOMS. Joining, creating and Quick Match are the
+// game's: the launcher starts it with --code, --listed, --room or --quick.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+enum OnlineState { ONL_OFF, ONL_ASKING, ONL_OK, ONL_NO_ANSWER, ONL_NO_SERVER };
+struct OnlineRoom {
+    std::string code; // 5 letters of tbm::CODE_ALPHABET
+    int players = 0;
+};
+struct OnlineList {
+    OnlineState state = ONL_OFF;
+    int total = 0;                 // listed rooms this game could join (more than rooms: not all fit in one answer)
+    std::vector<OnlineRoom> rooms; // the fullest first
+};
+
+// server: match_server of teambuddies.ini (host name or IPv4, optionally :port); build and disc: the game's own
+// fingerprints (--online-ids), which the server matches. Stops a list that runs. on_change: called from the list's
+// thread when the answer changes.
+void online_list_start(const std::string& server, uint64_t build, uint64_t disc, void (*on_change)());
+void online_list_stop();
+OnlineList online_list(); // a copy, any time
+
+// The waiting room of a game the ONLINE page started in the background (--background --control PORT, the game's
+// runtime/launcher_link.cpp): its state as the game sends it, and the launcher's commands back. Window thread only.
+struct RoomView {
+    bool heard = false;         // a state line came
+    int stage = 0;              // the game's LobbyStage: 0 off, 1 searching, 2 connecting, 3 cards, 4 waiting,
+                                // 5 starting, 6 leaving, 7 failed
+    bool host = false, quick = false, can_start = false, playing = false;
+    int count = 0, me = 0, slots = 6, percent = 0;
+    int slot[6] = {}, ping[6] = {-1, -1, -1, -1, -1, -1}; // LobbySlot: 0 empty, 1 joining, 2 in, 3 ready; ms
+    std::string code, error;
+    std::string name[6]; // nicknames ("" = none chosen)
+};
+// BATTLE SELECT's choices as the game sends them (TBMAPS, TBTEXT): each map's records (battle type as the records
+// hold it, most players), and the words of the limits and the toys in the game's own text
+struct BattleCatalog {
+    bool have = false;
+    std::vector<std::vector<std::pair<int, int>>> maps; // by map index: {record type, most players}
+    std::vector<std::string> limits, toys;
+};
+const BattleCatalog& room_battles();
+int room_link_open();                 // a local port for the game's --control; 0: none
+bool room_link_poll(RoomView& v);     // the newest state line, if any came (true)
+void room_link_send(const char* cmd); // "start", "leave", "emote N"
+void room_link_close();
