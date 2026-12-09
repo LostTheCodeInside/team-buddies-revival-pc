@@ -762,6 +762,7 @@ void poll_input() {
             intro_phase = 2;
         }
     }
+    online_pause_input(); // online battle: START opens this machine's own menu, the game never pauses
     launcher_link_input(); // between battles: the host's next battle goes out as this frame's input
     netplay_sync(); // online: replaces the pads with both players' input for this frame
     launcher_link_tick();
