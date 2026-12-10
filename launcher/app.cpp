@@ -22,6 +22,7 @@
 #include <map>
 #include <mutex>
 #include <atomic>
+#include <random>
 #include <thread>
 #include <cstring>
 #include <cstdint>
@@ -2482,6 +2483,8 @@ static UpdateProgress s_ed_progress;
 static float s_ed_share = -1;                // prepare.py's share done, -1 none
 static long long s_ed_server, s_ed_job;      // editor_server.py; prepare.py or an import
 static int s_ed_port, s_ed_tries;
+static std::string s_ed_token;               // editor_server.py's token for this start (TB_EDITOR_TOKEN): no other page
+                                             // or program on this machine talks to it without it
 static unsigned long long s_ed_since;
 static std::string s_ed_open;                // the page to open once the server is up ("?level=0518")
 static std::wstring s_ed_import;             // a .tbmap to bring into the editor first (the Maps page's Edit)
@@ -2663,16 +2666,31 @@ static std::wstring ed_log_tail(const std::wstring& log, float* share = nullptr)
 }
 static bool s_ed_test; // test harness (TB_EDITOR_TEST): the address goes to the update log, not to a browser
 static void ed_open_browser() {
-    const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(s_ed_port) + L"/" + plat::from_utf8(s_ed_open);
+    // the token once, in the address: the server takes it out and keeps it in a cookie of this page alone
+    const std::string q = (s_ed_open.empty() ? "?" : s_ed_open + "&") + "token=" + s_ed_token;
+    const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(s_ed_port) + L"/" + plat::from_utf8(q);
     if (s_ed_test) update_log(L"editor: open %ls", url.c_str());
     else plat::open_url(url);
     s_ed_open.clear();
 }
+// 128 random bits as hex, new at each start of the server
+static std::string ed_new_token() {
+    std::random_device rd; // the system's random source (/dev/urandom, BCryptGenRandom)
+    std::string t;
+    for (int i = 0; i < 4; i++) {
+        char h[9];
+        snprintf(h, sizeof h, "%08x", (unsigned)rd());
+        t += h;
+    }
+    return t;
+}
 static void ed_start_server() {
     s_ed = ED_STARTING;
     s_ed_since = plat::ticks_ms();
+    s_ed_token = ed_new_token();
     s_ed_server = plat::bg_start(ed_python(), ed_root(), {plat::to_utf8(ed_tool(L"editor_server.py")), std::to_string(s_ed_port)},
-                                 {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_PORT_MAPS=" + plat::to_utf8(maps_dir())},
+                                 {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_PORT_MAPS=" + plat::to_utf8(maps_dir()),
+                                  "TB_EDITOR_TOKEN=" + s_ed_token},
                                  ed_root() + L"server.log");
     if (!s_ed_server) ed_fail(L"couldn't start the editor's Python");
 }
