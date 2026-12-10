@@ -2151,7 +2151,8 @@ static void page_rules(Rc r, const RoomView& v) {
     std::vector<std::wstring> stats = {L"Hidden", L"Shown"};
     int sv = g_settings.online_stats ? 1 : 0;
     if (dropdown(ID_BT_STATS, {r.x + w + gap, r.y + 20, w, 40}, stats, sv, live)) { g_settings.online_stats = sv == 1; save(); }
-    // the match server as input referee: off by default (every frame waits for it; a player ~300 ms away is dropped)
+    // the match server as input referee: on by default; off, the players' games agree among themselves (with it every
+    // frame waits for the server, and a player ~300 ms away is dropped)
     text(L"Server referee", {r.x + 2 * (w + gap), r.y, w, 18}, F_LABEL_SMALL, col::on_surface_variant);
     std::vector<std::wstring> referee = {L"Off", L"On"};
     int fv = g_settings.online_referee ? 1 : 0;
