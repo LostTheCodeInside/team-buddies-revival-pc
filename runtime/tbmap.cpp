@@ -408,6 +408,18 @@ std::vector<u8> make_bind(const std::vector<std::pair<std::string, std::vector<u
     return out;
 }
 
+// an id that can name a file on every system: no leading or trailing dot, and no Windows device name before the
+// first dot (CON, PRN, AUX, NUL, COM1-9, LPT1-9, also COM0 and LPT0); ids are lower case already
+static bool id_names_a_file(const std::string& id) {
+    if (id.empty() || id.front() == '.' || id.back() == '.') return false;
+    const std::string stem = id.substr(0, id.find('.'));
+    static const char* const k_dev[] = {"con", "prn", "aux", "nul"};
+    for (const char* d : k_dev) if (stem == d) return false;
+    if (stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '0' && stem[3] <= '9')
+        return false;
+    return true;
+}
+
 bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std::string& err) {
     out = Map();
     out.file = file;
@@ -489,6 +501,13 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             err = "manifest.json: \"id\" may hold only a-z 0-9 . - _";
             return false;
         }
+    // the id names the level's file in maps/ (<id>.tbmap, <id>-<hash>.tbmap): Windows refuses names that start or end
+    // with a dot, and a name whose part before the first dot is a device (con, nul, com1...), whatever follows
+    if (!id_names_a_file(out.id)) {
+        err = "manifest.json: \"id\" cannot start or end with a dot, or be a Windows device name (con, prn, aux, nul, "
+              "com1-9, lpt1-9)";
+        return false;
+    }
     if (out.name.empty()) out.name = out.id;
     const Json* base = m.get("base");
     if (!base || base->kind != Json::NUM || base->num < 0 || base->num > 45 || base->num != (int)base->num) {
