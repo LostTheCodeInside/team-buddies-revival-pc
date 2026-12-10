@@ -240,7 +240,7 @@ void command(const std::string& c) {
             l >= 0 && l < 5 && y >= 0 && y < 25)
             netplay_set_battle(BattleSetup{1, (u8)t, (u8)m, (u8)l, (u8)y});
     } else if (c.compare(0, 6, "rules ") == 0) {
-        int r = 1, s = 0, f = 0; // f: the server as input referee (an older launcher sends two numbers: off)
+        int r = 1, s = 0, f = 1; // f: the server as input referee (an older launcher sends two numbers: on)
         if (sscanf(c.c_str() + 6, "%d %d %d", &r, &s, &f) >= 2 && r >= 0 && r <= 2 && s >= 0 && s <= 1)
             netplay_set_rules(MatchRules{(u8)r, (u8)s, (u8)(f ? 1 : 0)});
     }

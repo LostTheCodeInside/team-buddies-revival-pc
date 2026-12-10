@@ -33,7 +33,7 @@
 - Online: the disc's levels are part of the disc check, so edited discs don't meet the original.
 - Loads are quicker: the drive reads the game's data 8 times as fast (PROTO 24).
 - build.bat also builds the European disc's game (TeamBuddiesEU).
-- Online: the server's input referee is off by default; the host can turn it on (online_referee).
+- Online: the host can turn the server's input referee off (online_referee); it stays on by default.
 
 ## 0.11.0 - 2026-12-08
 
