@@ -74,7 +74,10 @@ without the story: `tb_tbmap.py --new`; their pictures are the editor's ground p
    `maps` folder), `TB_EDITOR_WORK` and `TB_EDIT_LEVEL` (the map's base entry): the page shows that map alone, **Save
    map** writes it into `maps/` under its id (replacing the package), **Map settings** sets its name, battles, music,
    crates and loading picture. Changes to any other level, or from a page of a map opened before, are refused. Opening
-   another map stops the server and starts again from step 3; it stops with the launcher, or with Stop.
+   another map stops the server and starts again from step 3; it stops with the launcher, or with Stop. It answers
+   only this machine's page: the `Host` header must be `127.0.0.1` or `localhost` at its port, and each request carries
+   a token the launcher makes at every start (`TB_EDITOR_TOKEN`), given once in the address it opens (`?token=`) and
+   then kept by the browser in an HttpOnly, SameSite=Strict cookie.
 
 The editor knows the European disc's numbering: the page asks for SCES-02986. `TB_EDITOR_TEST=new:<map>|<file.tbmap>`
 runs New map on a BATTLE SELECT map (0-45) or Edit on a package at start for tests (the address goes to

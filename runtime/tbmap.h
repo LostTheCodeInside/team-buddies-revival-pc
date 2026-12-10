@@ -11,6 +11,7 @@
 //   or level/       the same files one by one, put together in that order (by their extensions).
 //   textures/       <hash>.png: pictures drawn in place of the game's texels while the level is picked (texpack.h).
 //   music.mp3       the level's own battle music, played in place of the game's track (cdrom.cpp, mp3.h).
+// id: a-z 0-9 . - _, no dot first or last, not a Windows device name (con, nul, com1...): it names the file in maps/.
 // Any other file is kept for later formats and the launcher (preview.png ...) and ignored here.
 // No code from a package ever runs: it is data the game reads as one of its own levels.
 #pragma once
