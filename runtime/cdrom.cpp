@@ -110,10 +110,17 @@ static const u32 LABEL_FROM[3] = {21, 23, 29};   // the labels the letters come 
 // and its level entry in the game's copy of the BUDDIES.DAT index (SYS: sector, size per entry) points while the
 // package is picked at sectors past the end of the disc, which cd_read_raw_sector serves from the package's level.
 // The level can be as big as the game's heap allows (16 MB of RAM, rec.h), not only as big as the base map's.
+struct Served {           // a BUDDIES.DAT entry served from a package while it is picked
+    u32 entry;            // 0: none yet (a loading picture, cd_dat_load; a mission script, maps_table)
+    std::vector<u8> data;
+    u32 at = 0;           // its first sector, from the package's first
+    u32 was[2] = {0, 0};  // the game's index entry (sector, size) while it points here
+    u32 mode = 0;         // a mission script: the battle type (tbmap::Mode) it is for
+};
 struct Pack {
     tbmap::Map map;
-    u32 lba, sectors;     // where its level is served: past the end of the disc
-    u32 entry;            // the base map's level entry in BUDDIES.DAT
+    u32 lba, sectors;     // where its entries are served: past the end of the disc, one after the other
+    std::vector<Served> served;   // the base map's level first, then what format 2 replaces (pack_build)
 };
 static std::vector<Pack> s_packs;
 static std::vector<u32> s_view;               // the packages BATTLE SELECT offers, by index: all of them, or online the
@@ -121,7 +128,7 @@ static std::vector<u32> s_view;               // the packages BATTLE SELECT offe
 static u32 s_dat, s_dat_size;                 // BUDDIES.DAT's first sector and size: no entry reaches past its end
 static std::atomic<u32> s_pack_pick;          // 1 + the package that is picked, 0 none
 static u32 s_pack_lba;                        // the first sector past the disc that packages are served at
-static u32 s_dat_was[2];                      // the base map's index entry as the game had it, while a package is picked
+static u32 s_music_lba, s_music_sectors;      // TEAMBUDG.XA: the battle music, 8 tracks interleaved (channels 0-7)
 static u8 s_pack_head[24];                    // a data sector's header (Mode 2 Form 1), for the packages' sectors
 static const u32 DAT_INDEX = ra(0x80043B60u);   // SYS: the game's copy of the BUDDIES.DAT index, sector + size per entry
 static const u32 PACK_FILE_TYPES[5] = {0, tbmap::DEATHMATCH, tbmap::CAPTURE, tbmap::DOMINATION, tbmap::BOMBBALL};   // by record type
@@ -142,10 +149,109 @@ u32 extra_file(u32 file) {
     return is_extra(file) ? EXTRA_AS : file;
 }
 
+// BATTLE SELECT's map table (MNU file 2, loaded at MNU 800CC0C0; MAP_TABLE points at it): a u16 at +2 the number of
+// maps (46), then from +4 per map a u16 count and a u16 first record (in 4-byte units from the table's start); a
+// record is u8 most players, u8 battle type (1 death match, 2 capture, 3 domination, 4 bomb ball; 0 and 5 the game's
+// own), u16 mission (the battle's script: BUDDIES.DAT entry 559 + mission, its team rules and win conditions).
+// Custom levels of format 2 (tbmap::Battle) have battles of their own: the table is copied to MAPS_TABLE (the port's
+// RAM) with an entry for every BATTLE SELECT file, the custom levels' made from their battles (the mission of the
+// rules map's battle of that type), and MAP_TABLE points at the copy. A custom level without battles gets its base
+// map's entry: its records, filtered by its modes (extra_type). Every machine of a session has the same view
+// (s_view), so the same copy.
+static const u32 MAP_TABLE = ra(0x800CDBB4u);
+static bool s_maps_copied;   // MAP_TABLE is the copy
+static u32 mission_entry(u32 mission);   // BUDDIES.DAT's entry of a battle's mission script
+static u32 record_type(u32 mode) {
+    return mode == tbmap::DEATHMATCH ? 1u : mode == tbmap::CAPTURE ? 2u : mode == tbmap::DOMINATION ? 3u : mode == tbmap::BOMBBALL ? 4u : 0u;
+}
+void maps_table() {
+    s_maps_copied = false;
+    const u32 a = mem_read32(MAP_TABLE) & RAM_MASK;
+    if (!g_extra || s_view.empty() || !a || a >= RAM_BYTES - 0x1000) return;
+    const u32 t = 0x80000000u | a, maps = mem_read16(t + 2);
+    if (maps == 0 || maps > EXTRA_FILE) return;
+    u32 end = 1 + maps;   // the original's records: from 1 + maps to end (4-byte units)
+    for (u32 m = 0; m < maps; m++) end = std::max(end, (u32)(mem_read16(t + 6 + 4 * m) + mem_read16(t + 4 + 4 * m)));
+    const u32 files = EXTRA_FILE + s_extras + (u32)s_view.size(), head = 1 + files, shift = head - (1 + maps);
+    u32 extra = 0;
+    for (u32 v : s_view) extra += (u32)s_packs[v].map.battles.size();
+    if ((head + (end - 1 - maps) + extra) * 4 > MAPS_TABLE_BYTES) { plog("cd: map table: too big for the copy\n"); return; }
+    // the mission of a game map's battle of a record type, -1 none
+    auto mission = [&](u32 m, u32 type) -> int {
+        if (m >= maps) return -1;
+        const u32 n = mem_read16(t + 4 + 4 * m), first = mem_read16(t + 6 + 4 * m);
+        for (u32 r = 0; r < n && r < 16; r++)
+            if (mem_read8(t + (first + r) * 4 + 1) == type) return (int)mem_read16(t + (first + r) * 4 + 2);
+        return -1;
+    };
+    const u32 c = MAPS_TABLE;
+    mem_write32(c, mem_read32(t));
+    for (u32 m = 0; m < files; m++) mem_write32(c + 4 + 4 * m, 0);
+    for (u32 m = 0; m < maps; m++) {
+        mem_write16(c + 4 + 4 * m, mem_read16(t + 4 + 4 * m));
+        mem_write16(c + 6 + 4 * m, (u16)(mem_read16(t + 6 + 4 * m) + shift));
+    }
+    for (u32 r = 1 + maps; r < end; r++) mem_write32(c + 4 * (r + shift), mem_read32(t + 4 * r));
+    u32 next = end + shift;
+    for (u32 i = 0; i < s_view.size(); i++) {
+        const tbmap::Map& p = s_packs[s_view[i]].map;
+        const u32 at = c + 4 + 4 * (EXTRA_FILE + s_extras + i);
+        if (p.battles.empty()) {   // the base map's
+            mem_write32(at, mem_read32(c + 4 + 4 * (u32)p.base));
+            continue;
+        }
+        const u32 first = next;
+        for (const tbmap::Battle& b : p.battles) {
+            const u32 type = record_type(b.mode);
+            int ms = mission(b.rules >= 0 ? (u32)b.rules : (u32)p.base, type);
+            for (u32 m = 0; ms < 0 && m < maps; m++) ms = mission(m, type);
+            if (ms < 0) { plog("cd: %s: no battle of type %u in the game to take the rules from\n", p.name.c_str(), type); continue; }
+            mem_write8(c + 4 * next, (u8)b.players);
+            mem_write8(c + 4 * next + 1, (u8)type);
+            mem_write16(c + 4 * next + 2, (u16)ms);
+            plog("cd: %s: battle type %u, %d players, mission %d\n", p.name.c_str(), type, b.players, ms);
+            next++;
+        }
+        mem_write16(at, (u16)(next - first));
+        mem_write16(at + 2, (u16)first);
+    }
+    // the packages' mission scripts (rules/<type>.bin): in place of their battle's mission, as their records have it
+    for (u32 i = 0; i < s_view.size(); i++) {
+        Pack& pk = s_packs[s_view[i]];
+        const u32 f = EXTRA_FILE + s_extras + i, at = c + 4 + 4 * f;
+        const u32 n = mem_read16(at), first = mem_read16(at + 2);
+        for (Served& e : pk.served) {
+            if (!e.mode) continue;
+            e.entry = 0;
+            for (u32 r = 0; r < n && r < 16; r++)
+                if (mem_read8(c + 4 * (first + r) + 1) == record_type(e.mode))
+                    e.entry = mission_entry(mem_read16(c + 4 * (first + r) + 2));
+            if (e.entry) plog("cd: %s: its rules for battle type %u in place of entry %u\n", pk.map.name.c_str(), record_type(e.mode), e.entry);
+            else plog("cd: %s: rules for a battle type it has not\n", pk.map.name.c_str());
+        }
+    }
+    mem_write32(MAP_TABLE, MAPS_TABLE);
+    s_maps_copied = true;
+}
+// BATTLE SELECT asks by its file; once a custom level is picked (extra_pick: the game's settings hold its base map)
+// the battle is set up from the base map's number, so that one means the picked level's own battles too
+u32 extra_rec(u32 file) {
+    if (!s_maps_copied || mem_read32(MAP_TABLE) != MAPS_TABLE) return extra_file(file);
+    if (pack_of(file)) return file;
+    if (const u32 k = s_pack_pick.load(std::memory_order_relaxed)) {
+        const Pack& p = s_packs[k - 1];
+        if (file == (u32)p.map.base && !p.map.battles.empty())
+            for (u32 i = 0; i < s_view.size(); i++)
+                if (s_view[i] == k - 1) return EXTRA_FILE + s_extras + i;
+    }
+    return extra_file(file);
+}
+
 // a level record's battle type, for an extra map: only Quarry's death match record counts; for a package the base
-// map's records of the types it offers (0xFF matches no type)
+// map's records of the types it offers (0xFF matches no type); a package's own battles (maps_table) all count
 u32 extra_type(u32 file, u32 type) {
-    if (const Pack* p = pack_of(file)) return !p->map.modes || (type < 5 && (p->map.modes & PACK_FILE_TYPES[type])) ? type : 0xFFu;
+    if (const Pack* p = pack_of(file))
+        return !p->map.battles.empty() || !p->map.modes || (type < 5 && (p->map.modes & PACK_FILE_TYPES[type])) ? type : 0xFFu;
     return is_extra(file) && type != EXTRA_TYPE ? 0xFFu : type;
 }
 
@@ -162,25 +268,40 @@ u32 extra_last(u32 type) {
 // the same for the type on BATTLE SELECT's type row
 u32 extra_last_menu() { return extra_last(mem_read32(MENU_TYPES + 4 * (mem_read16(MENU_TYPE) & 3u))); }
 
+static u32 s_loading_entry, s_loading_was[2];   // the picture entry pointing at the package's, 0 none
+static bool s_loading_due;                       // START was pressed: the next picture is the loading screen
+static void loading_restore() {
+    if (!s_loading_entry) return;
+    mem_write32(DAT_INDEX + 8 * s_loading_entry, s_loading_was[0]);
+    mem_write32(DAT_INDEX + 8 * s_loading_entry + 4, s_loading_was[1]);
+    s_loading_entry = 0;
+}
 // a package picked (1 + its index) or none (0): the base map's index entry points at the package's sectors, or is
 // the game's own again
 static void pack_pick(u32 k) {
     const u32 was = s_pack_pick.exchange(k);
     if (was == k) return;
     if (was) {
-        const Pack& p = s_packs[was - 1];
-        mem_write32(DAT_INDEX + 8 * p.entry, s_dat_was[0]);
-        mem_write32(DAT_INDEX + 8 * p.entry + 4, s_dat_was[1]);
+        Pack& p = s_packs[was - 1];
+        loading_restore();
+        for (size_t i = p.served.size(); i-- > 0;) {
+            if (!p.served[i].entry) continue;
+            mem_write32(DAT_INDEX + 8 * p.served[i].entry, p.served[i].was[0]);
+            mem_write32(DAT_INDEX + 8 * p.served[i].entry + 4, p.served[i].was[1]);
+        }
         plog("cd: %s not picked\n", p.map.name.c_str());
         texpack::set_level({});
     }
     if (k) {
-        const Pack& p = s_packs[k - 1];
-        s_dat_was[0] = mem_read32(DAT_INDEX + 8 * p.entry);
-        s_dat_was[1] = mem_read32(DAT_INDEX + 8 * p.entry + 4);
-        mem_write32(DAT_INDEX + 8 * p.entry, p.lba - s_dat);
-        mem_write32(DAT_INDEX + 8 * p.entry + 4, (u32)p.map.level.size());
-        plog("cd: %s picked (%s, in place of map %d, entry %u)\n", p.map.name.c_str(), p.map.file.c_str(), p.map.base, p.entry);
+        Pack& p = s_packs[k - 1];
+        for (Served& e : p.served) {
+            if (!e.entry) continue;
+            e.was[0] = mem_read32(DAT_INDEX + 8 * e.entry);
+            e.was[1] = mem_read32(DAT_INDEX + 8 * e.entry + 4);
+            mem_write32(DAT_INDEX + 8 * e.entry, p.lba + e.at - s_dat);
+            mem_write32(DAT_INDEX + 8 * e.entry + 4, (u32)e.data.size());
+        }
+        plog("cd: %s picked (%s, in place of map %d, %zu entries)\n", p.map.name.c_str(), p.map.file.c_str(), p.map.base, p.served.size());
         texpack::set_level(p.map.textures);
     }
 }
@@ -193,6 +314,7 @@ void extra_pick(CPU* c) {
     if (k) c->r[2] = EXTRA_AS;
     const Pack* p = pack_of(f);
     pack_pick(p ? (u32)(p - s_packs.data()) + 1 : 0);
+    s_loading_due = p != nullptr;
     if (p) c->r[2] = (u32)p->map.base;
 }
 
@@ -277,14 +399,17 @@ static bool read_disc_sector(u32 lba, u8* out) {
 bool cd_read_raw_sector(u32 lba, u8* out) {
     if (const u32 k = s_pack_pick.load(std::memory_order_relaxed); k && lba >= s_pack_lba) {
         const Pack& p = s_packs[k - 1];
-        if (lba - p.lba < p.sectors) {   // a package's level: a data sector made for it
+        if (lba - p.lba < p.sectors) {   // a package's entry: a data sector made for it
             memcpy(out, s_pack_head, 24);
             const u32 at = lba + 150;
             out[12] = (u8)((at / 4500 / 10) << 4 | (at / 4500 % 10));
             out[13] = (u8)((at / 75 % 60 / 10) << 4 | (at / 75 % 60 % 10));
             out[14] = (u8)((at % 75 / 10) << 4 | (at % 75 % 10));
-            const size_t o = (size_t)(lba - p.lba) * 2048, n = std::min<size_t>(2048, p.map.level.size() - o);
-            memcpy(out + 24, &p.map.level[o], n);
+            const u32 s = lba - p.lba;
+            const Served* e = &p.served[0];
+            for (const Served& x : p.served) if (s >= x.at) e = &x;
+            const size_t o = (size_t)(s - e->at) * 2048, n = o < e->data.size() ? std::min<size_t>(2048, e->data.size() - o) : 0;
+            if (n) memcpy(out + 24, &e->data[o], n);
             memset(out + 24 + n, 0, 2352 - 24 - n);
             return true;
         }
@@ -352,6 +477,8 @@ static const DatLayout& dat_layout() {
     if (!strcmp(game_code(), "SCES-01923")) return sces01923;
     return strcmp(game_region(), "Europe") == 0 ? pal : usa;
 }
+// the mission scripts follow the game's 46 levels (USA 259 + mission, European 559 + mission)
+static u32 mission_entry(u32 mission) { return dat_layout().levels + 46 + mission; }
 static const u32 USA_LEVELS = 213, LEVEL_BLOCK = 48;   // level_gen's designs name the USA disc's entries
 
 // BUDDIES.DAT entry n from the disc as it is (the level files of TB_LEVEL_FILE left out), for level_gen
@@ -435,6 +562,132 @@ static std::string maps_dir() {
     return env && *env ? std::string(env) : g_base_dir + "maps";
 }
 
+// the BUDDIES.DAT entries a package serves: its level, then (format 2) the config bundle with its crates
+static u32 s_config_entry;   // the config bundle (TOYS.BIN first, then the crate recipes), 0 not found yet
+static bool config_entry() {
+    if (s_config_entry) return true;
+    const u32 n = s_dat_index.size() >= 8 ? (u32)(s_dat_index.size() / 8 - 2) : 0;
+    u8 raw[2352];
+    for (u32 e = dat_layout().levels; e < n; e++) {
+        u32 start;
+        memcpy(&start, &s_dat_index[4 + 8 * (size_t)e], 4);
+        if (!read_disc_sector(s_dat + start, raw)) continue;
+        if (!memcmp(raw + 24, "BIND", 4) && !memcmp(raw + 24 + 8, "TOYS.BIN", 9)) { s_config_entry = e; return true; }
+    }
+    return false;
+}
+// a BIND's files by name, as they are
+static bool bind_files(const std::vector<u8>& bind, std::vector<std::pair<std::string, std::vector<u8>>>& files) {
+    files.clear();
+    if (bind.size() < 8 || memcmp(bind.data(), "BIND", 4)) return false;
+    u32 count;
+    memcpy(&count, &bind[4], 4);
+    if (count >= 512 || bind.size() < 8 + 40 * (size_t)count) return false;
+    for (u32 i = 0; i < count; i++) {
+        const char* nm = (const char*)&bind[8 + 40 * i];
+        u32 at, size;
+        memcpy(&at, &bind[8 + 40 * i + 32], 4);
+        memcpy(&size, &bind[8 + 40 * i + 36], 4);
+        if ((u64)at + size > bind.size()) return false;
+        files.emplace_back(std::string(nm, strnlen(nm, 32)), std::vector<u8>(bind.begin() + at, bind.begin() + at + size));
+    }
+    return true;
+}
+// the unit stats of map 0 (a BIND of ST*.BIN, STCOMMANDO.BIN first); map m's are the entry m after it
+static u32 s_units_entry;
+static bool units_entry() {
+    if (s_units_entry) return true;
+    const u32 n = s_dat_index.size() >= 8 ? (u32)(s_dat_index.size() / 8 - 2) : 0;
+    u8 raw[2352];
+    for (u32 e = dat_layout().levels; e < n; e++) {
+        u32 start;
+        memcpy(&start, &s_dat_index[4 + 8 * (size_t)e], 4);
+        if (read_disc_sector(s_dat + start, raw) && !memcmp(raw + 24, "BIND", 4) && !memcmp(raw + 24 + 8, "STCOMMANDO.BIN", 15)) {
+            s_units_entry = e;
+            return true;
+        }
+    }
+    return false;
+}
+static void pack_build(Pack& p) {
+    p.served.clear();
+    p.served.push_back({dat_layout().levels + (u32)p.map.base, p.map.level});
+    if (!p.map.crates.empty() && config_entry()) {
+        // every toys choice's recipe (the BIND's *_BT_*.BIN members: BATTLE SELECT's TOYS row picks one) becomes the
+        // level's: u32 6, then 6 u16 pairs (normal toy, mega toy)
+        std::vector<u8> bind;
+        std::vector<std::pair<std::string, std::vector<u8>>> files;
+        if (dat_entry(s_config_entry, bind) && bind.size() >= 8 && !memcmp(bind.data(), "BIND", 4)) {
+            u32 count;
+            memcpy(&count, &bind[4], 4);
+            std::vector<u8> recipe(28, 0);
+            recipe[0] = 6;
+            for (size_t i = 0; i < 6; i++) {
+                const u16 a = (u16)p.map.crates[i].first, b = (u16)p.map.crates[i].second;
+                memcpy(&recipe[4 + 4 * i], &a, 2);
+                memcpy(&recipe[6 + 4 * i], &b, 2);
+            }
+            bool ok = count < 512 && bind.size() >= 8 + 40 * (size_t)count;
+            for (u32 i = 0; ok && i < count; i++) {
+                const char* nm = (const char*)&bind[8 + 40 * i];
+                u32 at, size;
+                memcpy(&at, &bind[8 + 40 * i + 32], 4);
+                memcpy(&size, &bind[8 + 40 * i + 36], 4);
+                ok = (u64)at + size <= bind.size();
+                const std::string name(nm, strnlen(nm, 32));
+                if (ok) files.emplace_back(name, name.find("_BT_") != std::string::npos ? recipe
+                                                                                       : std::vector<u8>(bind.begin() + at, bind.begin() + at + size));
+            }
+            if (ok) p.served.push_back({s_config_entry, tbmap::make_bind(files)});
+        }
+    }
+    if (!p.map.units.empty() && units_entry()) {   // the base map's unit stats with the package's files in their place
+        std::vector<u8> bind;
+        std::vector<std::pair<std::string, std::vector<u8>>> files;
+        if (dat_entry(s_units_entry + (u32)p.map.base, bind) && bind_files(bind, files)) {
+            u32 used = 0;
+            for (auto& f : files)
+                for (const auto& u : p.map.units)
+                    if (f.first == u.first) { f.second = u.second; used++; }
+            if (used < p.map.units.size()) plog("cd: %s: %zu of units/ are not files of the game's unit stats\n", p.map.name.c_str(), p.map.units.size() - used);
+            p.served.push_back({s_units_entry + (u32)p.map.base, tbmap::make_bind(files)});
+        }
+    }
+    for (const auto& r : p.map.rules) {   // entry 0: the battle's mission, once BATTLE SELECT's table is in (maps_table)
+        Served e{0, r.second};
+        e.mode = r.first;
+        p.served.push_back(e);
+    }
+    if (!p.map.loading.empty())   // entry 0: given when the game asks (cd_dat_load); the disc's size: 640 x 512 or 480
+        p.served.push_back({0, tbmap::make_tim(p.map.loading, p.map.loading_w, p.map.loading_h, 640,
+                                               strcmp(game_region(), "Europe") == 0 ? 512 : 480)});
+    u32 at = 0;
+    for (Served& e : p.served) { e.at = at; at += (u32)((e.data.size() + 2047) / 2048); }
+    p.sectors = at;
+}
+
+// SYS 8003C508, the game loads BUDDIES.DAT entry n (8003C4E0, after it waited for the drive): the first loading
+// picture it asks for after BATTLE SELECT's START (640 x 512 on the European discs, 640 x 480 on the USA one: 655380
+// or 614420 bytes, a few more with padding; the battle's loading screen) is the picked custom level's loading.png, while it is picked
+void cd_dat_load(u32 n) {
+    const u32 k = s_pack_pick.load(std::memory_order_relaxed);
+    if (!k || !s_loading_due || n == 0 || n == s_loading_entry) return;
+    const u32 size = mem_read32(DAT_INDEX + 8 * n + 4);
+    if (size != 655380 && size != 655384 && size != 614420 && size != 614424) return;   // 640 x 512 or 480, 15-bit
+    s_loading_due = false;
+    const Pack& p = s_packs[k - 1];
+    for (const Served& e : p.served)
+        if (e.entry == 0) {
+            loading_restore();
+            s_loading_entry = n;
+            s_loading_was[0] = mem_read32(DAT_INDEX + 8 * n);
+            s_loading_was[1] = size;
+            mem_write32(DAT_INDEX + 8 * n, p.lba + e.at - s_dat);
+            mem_write32(DAT_INDEX + 8 * n + 4, (u32)e.data.size());
+            plog("cd: %s: its loading picture in place of entry %u\n", p.map.name.c_str(), n);
+        }
+}
+
 static void cd_packs() {
     const std::string dir = maps_dir();
     std::vector<std::string> files = tbmap::list(dir);
@@ -478,8 +731,7 @@ static void cd_packs() {
         for (const Pack& q : s_packs)
             if (err.empty() && q.map.id == p.map.id) err = "the same id as " + q.map.file;
         if (!err.empty()) { plog("cd: custom level %s left out: %s\n", path.c_str(), err.c_str()); continue; }
-        p.entry = dat_layout().levels + (u32)p.map.base;
-        p.sectors = (u32)((p.map.level.size() + 2047) / 2048);
+        pack_build(p);
         p.lba = lba;
         lba += p.sectors;
         plog("cd: custom level %s: \"%s\" %s by %s, %zu bytes, %zu texture pictures, in place of map %d, BATTLE SELECT file %u\n",
@@ -488,6 +740,8 @@ static void cd_packs() {
         s_packs.push_back(std::move(p));
     }
     if (s_packs.empty()) return;
+    u32 size = 0;
+    if (cd_find_file("TEAMBUDG.XA", s_music_lba, size)) s_music_sectors = (size + 2047) / 2048;
     for (u32 i = 0; i < s_packs.size(); i++) s_view.push_back(i);
     g_extra = true;
 }
@@ -495,6 +749,125 @@ static void cd_packs() {
 // ---- online (netplay.cpp): the host's custom level travels to the players, and a session sees that one alone
 u64 cd_pack_hash(u32 file) { const Pack* p = pack_of(file); return p ? p->map.hash : 0; }
 u32 cd_session_pack_file() { return EXTRA_FILE + s_extras; }
+// A BATTLE SELECT map's loading picture (its art with its name): the English ones are one block in BUDDIES.DAT, from
+// Battle Hill's (USA 366, European SCES-02986 664; 0: not known), in this order of the maps' files
+static const int kCoverOf[][2] = {{0, 0}, {6, 1}, {11, 2}, {8, 3}, {17, 4}, {21, 5}, {25, 6}, {31, 7}, {34, 8}, {42, 9},
+                                  {43, 10}, {44, 11}, {38, 12}, {39, 13}, {40, 14}, {41, 15}, {35, 16}, {45, 17}, {36, 18}, {37, 19}};
+static u32 cover_base() {
+    if (!strcmp(game_code(), "SCES-01923")) return 0;
+    return strcmp(game_region(), "Europe") == 0 ? 664 : 366;
+}
+// RGBA8 w x h (r low) averaged down to ow x oh, as a PNG at path
+static bool write_scaled(const std::string& path, const std::vector<u32>& rgba, int w, int h, int ow, int oh) {
+    if (w <= 0 || h <= 0 || rgba.size() < (size_t)w * h) return false;
+    tbmap::Image img;
+    img.w = ow;
+    img.h = oh;
+    img.rgba.resize((size_t)ow * oh);
+    for (int y = 0; y < oh; y++)
+        for (int x = 0; x < ow; x++) {
+            const int x0 = x * w / ow, x1 = std::max(x0 + 1, (x + 1) * w / ow), y0 = y * h / oh, y1 = std::max(y0 + 1, (y + 1) * h / oh);
+            u32 c[3] = {0, 0, 0}, n = 0;
+            for (int yy = y0; yy < y1; yy++)
+                for (int xx = x0; xx < x1; xx++, n++) {
+                    const u32 p = rgba[(size_t)yy * w + xx];
+                    c[0] += p & 255; c[1] += p >> 8 & 255; c[2] += p >> 16 & 255;
+                }
+            img.rgba[(size_t)y * ow + x] = c[0] / n | (c[1] / n) << 8 | (c[2] / n) << 16 | 0xFF000000u;
+        }
+    const std::vector<u8> png = tbmap::png_write(img);
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(png.data(), 1, png.size(), f) == png.size();
+    fclose(f);
+    return ok;
+}
+// a 15-bit TIM (the loading pictures' kind) as RGBA8; false for another kind
+static bool tim15_rgba(const std::vector<u8>& t, std::vector<u32>& out, int& w, int& h) {
+    if (t.size() < 20 || t[0] != 0x10 || (t[4] & 7) != 2) return false;
+    w = t[16] | t[17] << 8;
+    h = t[18] | t[19] << 8;
+    if (w <= 0 || h <= 0 || t.size() < 20 + (size_t)w * h * 2) return false;
+    out.resize((size_t)w * h);
+    for (size_t i = 0; i < out.size(); i++) {
+        const u32 p = t[20 + 2 * i] | t[21 + 2 * i] << 8;
+        out[i] = (p & 31) * 255 / 31 | ((p >> 5) & 31) * 255 / 31 << 8 | ((p >> 10) & 31) * 255 / 31 << 16 | 0xFF000000u;
+    }
+    return true;
+}
+
+// --map-pictures DIR (the launcher's map picker): each map from above as DIR/map_<n>.png (BATTLE SELECT's 0..47) and
+// DIR/custom_<id>.png, 160 x 120; maps whose level does not draw are left out. Each map's cover, its loading picture
+// (the game's art with the map's name; a custom level's loading.png), as DIR/cover_<n>.png and DIR/cover_custom_<id>.png,
+// 160 x 128 (the USA disc's 160 x 120). Returns how many were written.
+int cd_map_pictures(const std::string& dir) {
+    make_dirs(dir);
+    // the custom levels' pictures of an earlier run go: a level removed, or changed so that it has no cover or does
+    // not draw, keeps none
+    for (const std::string& f : list_files(dir, ".png"))
+        if (f.compare(0, 7, "custom_") == 0 || f.compare(0, 13, "cover_custom_") == 0) file_delete(dir + PATH_SEP + f);
+    auto write = [&](const std::vector<u8>& level, const std::string& name) {
+        std::vector<u16> pic;
+        std::string err;
+        // a level with no collision part (CL2) is no battle map: the game's lobby, map 33 (LOBBY.PND, laid out apart)
+        auto battle_map = [&] {
+            u32 n = 0;
+            if (level.size() < 8 || memcmp(level.data(), "BIND", 4) != 0) return true;
+            memcpy(&n, &level[4], 4);
+            for (u32 i = 0; i < n && 8 + 40 * (size_t)(i + 1) <= level.size(); i++) {
+                const char* nm = (const char*)&level[8 + 40 * (size_t)i];
+                const size_t len = strnlen(nm, 32);
+                if (len >= 4 && memcmp(nm + len - 4, ".CL2", 4) == 0) return true;
+            }
+            return false;
+        };
+        if (!level.empty() && !battle_map()) return false;
+        if (level.empty() || !level_overview(level, pic, err)) { plog("map pictures: %s: %s\n", name.c_str(), err.c_str()); return false; }
+        tbmap::Image img;
+        img.w = 160;
+        img.h = 120;
+        img.rgba.resize((size_t)img.w * img.h);
+        for (int y = 0; y < img.h; y++)
+            for (int x = 0; x < img.w; x++) {
+                u32 r = 0, g = 0, b = 0;
+                for (int k = 0; k < 16; k++) {
+                    const u16 p = pic[(size_t)(y * 4 + k / 4) * 640 + x * 4 + k % 4];
+                    r += (p & 31) * 255 / 31; g += ((p >> 5) & 31) * 255 / 31; b += ((p >> 10) & 31) * 255 / 31;
+                }
+                img.rgba[(size_t)y * img.w + x] = r / 16 | (g / 16) << 8 | (b / 16) << 16 | 0xFF000000u;
+            }
+        const std::vector<u8> png = tbmap::png_write(img);
+        if (FILE* f = fopen((dir + PATH_SEP + name + ".png").c_str(), "wb")) { fwrite(png.data(), 1, png.size(), f); fclose(f); return true; }
+        return false;
+    };
+    int n = 0;
+    std::vector<u8> e;
+    for (u32 f = 0; f < EXTRA_FILE; f++) n += dat_entry(dat_layout().levels + f, e) && write(e, "map_" + std::to_string(f));
+    for (u32 m = 0; m < s_extras; m++) n += write(s_extra_data[m], "map_" + std::to_string(EXTRA_FILE + m));
+    for (const Pack& p : s_packs) n += write(p.map.level, "custom_" + p.map.id);
+    const bool eu = strcmp(game_region(), "Europe") == 0;
+    const int cw = 160, ch = eu ? 128 : 120;
+    if (const u32 base = cover_base())
+        for (const auto& c : kCoverOf) {
+            std::vector<u32> rgba;
+            int w, h;
+            if (dat_entry(base + (u32)c[1], e) && tim15_rgba(e, rgba, w, h))
+                n += write_scaled(dir + PATH_SEP + "cover_" + std::to_string(c[0]) + ".png", rgba, w, h, cw, ch);
+            else plog("map pictures: cover_%d: entry %u is not a loading picture\n", c[0], base + (u32)c[1]);
+        }
+    for (const Pack& p : s_packs)
+        if (!p.map.loading.empty())
+            n += write_scaled(dir + PATH_SEP + "cover_custom_" + p.map.id + ".png", p.map.loading, p.map.loading_w, p.map.loading_h, cw, ch);
+    plog("map pictures: %d written to %s\n", n, dir.c_str());
+    return n;
+}
+
+std::string cd_pack_id(u32 file) { const Pack* p = pack_of(file); return p ? p->map.id : ""; }
+int cd_pack_file_by_id(const std::string& id) {
+    for (u32 i = 0; i < s_view.size(); i++)
+        if (s_packs[s_view[i]].map.id == id) return (int)(EXTRA_FILE + s_extras + i);
+    return -1;
+}
 // the package at a BATTLE SELECT file: its base map, its modes (tbmap::Mode bits, 0 all) and name; false none
 bool cd_pack_info(u32 file, u32& base, u32& modes, std::string& name) {
     const Pack* p = pack_of(file);
@@ -556,8 +929,7 @@ void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
                 if (read_disc_sector(s_dat, raw)) memcpy(s_pack_head, raw, 24);
                 lba = s_pack_lba = std::max<u32>(s_disc_sectors + 150, s_dat + (s_dat_size + 2047) / 2048 + 150);
             }
-            p.entry = dat_layout().levels + (u32)p.map.base;
-            p.sectors = (u32)((p.map.level.size() + 2047) / 2048);
+            pack_build(p);
             p.lba = lba;
             plog("cd: custom level from the host: \"%s\" %s, kept as %s\n", p.map.name.c_str(), p.map.version.c_str(), p.map.file.c_str());
             s_packs.push_back(std::move(p));
@@ -878,7 +1250,15 @@ static void ev_read(int) {
     bool form2 = (sub[2] & 0x20) != 0, audio = (sub[2] & 0x04) != 0, rt = (sub[2] & 0x40) != 0;
     (void)rt;
     if ((s_mode & 0x40) && form2 && audio) {
-        if (!(s_mode & 0x08) || (sub[0] == s_filter_file && sub[1] == s_filter_chan)) xa_decode(raw);
+        u8 chan = s_filter_chan;
+        // a custom level's music (format 2): its track of the battle music's 8 channels instead of the base map's
+        if (const u32 k = s_pack_pick.load(std::memory_order_relaxed); k && s_packs[k - 1].map.music >= 0 && lba >= s_music_lba &&
+            lba < s_music_lba + s_music_sectors) {
+            chan = (u8)s_packs[k - 1].map.music;
+            static u32 s_told;
+            if (s_told != k) { s_told = k; plog("cd: %s: music track %u instead of %u\n", s_packs[k - 1].map.name.c_str(), chan, s_filter_chan); }
+        }
+        if (!(s_mode & 0x08) || (sub[0] == s_filter_file && sub[1] == chan)) xa_decode(raw);
         return;
     }
     if ((s_mode & 0x08) && form2 && audio) return;

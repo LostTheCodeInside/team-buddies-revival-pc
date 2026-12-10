@@ -53,3 +53,6 @@ struct LevelView { int eye[3], at[3], focal; };
 bool level_loading(const std::vector<u8>& level, const std::vector<u8>& quarry, const std::vector<u8>& flog,
                    const std::vector<u8>& doggie, const char* const words[2], const LevelView* view,
                    std::vector<u16>& out, std::string& err);
+
+// The map from above, without the base pads or a name (the launcher's map pictures): 640 x 480 u16, PSX 15-bit.
+bool level_overview(const std::vector<u8>& level, std::vector<u16>& out, std::string& err);

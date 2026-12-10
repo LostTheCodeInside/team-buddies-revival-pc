@@ -111,9 +111,9 @@ bool http_get(const Host& h, const std::wstring& path, int api, long long cap, D
 }
 
 // ---------------------------------------------------------------- signature and hashes
-// sig_b64: base64 of the 64-byte ECDSA P-256 signature (r, s) of data's SHA-256
-bool signature_ok(const std::string& data, const std::string& sig_b64) {
-    std::vector<unsigned char> key(k_release_key, k_release_key + sizeof k_release_key);
+// sig_b64: base64 of the 64-byte ECDSA P-256 signature (r, s) of data's SHA-256, by pub (a BCRYPT_ECCPUBLIC_BLOB)
+bool signature_ok(const std::string& data, const std::string& sig_b64, const unsigned char (&pub)[72] = k_release_key) {
+    std::vector<unsigned char> key(pub, pub + 72);
     Host h;
     if (test_server(h)) { // the harness's own key, only with its local server
         key.clear();

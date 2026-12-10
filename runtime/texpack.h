@@ -15,18 +15,17 @@
 #include <utility>
 #include <vector>
 
+#include "tbmap.h"
+
 namespace texpack {
 
 typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-struct Image { int w = 0, h = 0; std::vector<u32> rgba; };   // straight RGBA8, alpha 0 = transparent
-
-// PNG (8-bit gray, gray+alpha, RGB, RGBA; palette of 1-8 bits; not interlaced) into img. False for another kind.
-bool png_read(const u8* data, size_t n, Image& img);
-// img as a PNG (RGBA8, stored without compression)
-std::vector<u8> png_write(const Image& img);
+using Image = tbmap::Image;   // straight RGBA8, alpha 0 = transparent
+using tbmap::png_read;
+using tbmap::png_write;
 
 // main thread, at start: the textures/ folder's pictures (names only; read when first used)
 void init(const std::string& base_dir);

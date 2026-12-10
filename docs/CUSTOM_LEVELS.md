@@ -47,6 +47,11 @@ a package over either limit is not used (by the game, the launcher, or a player 
 The launcher's **Maps** page lists them, adds one from a file (a package with the same `id` is replaced: an update)
 and removes them. The level editor's **Export .tbmap** button makes one from the level you edit.
 
+**Solo vs computer** (the Online page) and a level's own **Play** (the Maps page) open the waiting room alone, with
+computer teams (`--solo`, `runtime/launcher_link.cpp`); its Start plays the battle picked there through `--battle-now map=<BATTLE SELECT map, or a custom level's id> type=<0-3|auto> cpus=<1-3|auto>
+limit=<0-4> toys=<0-24>` (`runtime/online_menu.cpp`: the menus are driven from HOME through TEAM SELECT and BATTLE
+SELECT, then the player plays; after the battle the menus are the game's again).
+
 Make one from a folder with `python tools/tbmap_pack.py <folder> <file.tbmap>`; `--show <file.tbmap>` lists one.
 
 ## How the game loads it
@@ -93,8 +98,8 @@ the same (`cd_session_pack`); after the session each machine has all its own lev
 
 ## Limits for now
 
-- 2 to 4 players: the map variants for 5 and 6 are the game's maps'.
-- The loading picture is the base map's.
+- In format 1 the battles, rules, unit stats, crates, music and loading picture are the base map's; format 2 changes
+  them ([TBMAP_FORMAT.md](TBMAP_FORMAT.md#format-2-the-levels-own-settings)).
 - Not on the SCES-01923 disc (its address of the index is not checked yet).
 - The map stays 64 x 64 cells; texture pictures replace the level's own textures, the number of textures a level has
   stays what the console's 1 MB of video memory holds.

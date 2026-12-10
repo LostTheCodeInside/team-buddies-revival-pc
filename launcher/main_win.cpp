@@ -222,10 +222,13 @@ int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector
 }
 static bool s_text_input; // WM_CHAR goes to app_char
 void text_input(bool on) { s_text_input = on; }
-void game_ended() {
-    if (s_game) { CloseHandle(s_game); s_game = nullptr; }
+void show_window() {
     ShowWindow(s_hwnd, SW_SHOW);
     SetForegroundWindow(s_hwnd);
+}
+void game_ended() {
+    if (s_game) { CloseHandle(s_game); s_game = nullptr; }
+    show_window();
 }
 bool restart_updated(const std::wstring& dir) {
     if (s_mutex) { CloseHandle(s_mutex); s_mutex = nullptr; } // or the new one would find this one still running

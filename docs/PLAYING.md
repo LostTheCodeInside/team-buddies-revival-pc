@@ -127,7 +127,9 @@ that room's waiting room, and the launcher comes back once you leave it or the s
 shows in the launcher (the game runs it unseen): the room code, the players, quick chat, and for the host the battle
 (type, map, limit and toys, the maps that fit the room's players), the rules (radar, the others' health and buddies)
 and *Start match*. Every player's game then goes
-through BATTLE SELECT and TEAM SELECT by itself and opens in the battle.
+through BATTLE SELECT and TEAM SELECT by itself and opens in the battle. After the battle (and its results) the game
+window goes away and the launcher shows the room again: the host picks the next battle and presses *Next battle*,
+and every game opens straight in it; *Leave* ends the session.
 
 ### Waiting room
 

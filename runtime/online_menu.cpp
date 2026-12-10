@@ -79,6 +79,7 @@ u16 r16(u32 a) { u16 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~1u)), 2); return v;
 u8 r8(u32 a) { return g_ram[a & RAM_MASK]; }
 void w32(u32 a, u32 v) { memcpy(g_ram + (a & (RAM_MASK & ~3u)), &v, 4); }
 void w16(u32 a, u16 v) { memcpy(g_ram + (a & (RAM_MASK & ~1u)), &v, 2); }
+void w8(u32 a, u8 v) { g_ram[a & RAM_MASK] = v; }
 bool ram_ptr(u32 a) { return (a >> 24) == 0x80 || (a >> 24) == 0x00; }
 u32 xy(int x, int y) { return (u32)(u16)y << 16 | (u16)x; }
 
@@ -898,6 +899,9 @@ const u32 TS_CURSOR = ra(0x800CF380u), TS_EDIT = ra(0x800CF384u);
 const u32 BS_TYPE = ra(0x800CD1D8u), BS_MAP = ra(0x800CF392u), BS_LIMIT = ra(0x800CF394u), BS_TOYS = ra(0x800CF398u), BS_OPT = ra(0x800CF39Au);
 const u32 BS_COUNTDOWN = ra(0x800CD558u);  // s16, -1 until the battle is started
 const u32 BS_GHOSTS = ra(0x800CF396u);     // s16, the GHOSTS row (Death Match)
+// MNU 800C1F54, START on a battle other than Death Match: per map (by its number, a custom level's base map) a byte
+// that is not 0 shows that battle type's help first and waits for a button (the first time); 0 starts the battle
+const u32 BS_HELP = ra(0x800CD124u);
 const u32 GHOSTS = ra(0x8004AA6Cu);        // the battle's GHOSTS: the game's START sets it from the row, BATTLE SELECT opens with it
 const u32 STR_START = 780, STR_CONTINUE = 868; // with STR_SELECT: the screens' button lines, byte offsets into the game's text
 const u32 TEXT_AT = HOME_FN + 0x40;   // other words for them for the frame, in code the port does not run from memory
@@ -939,6 +943,8 @@ struct Flow {
     bool gone[FLOW_MAX] = {}; // out of the online session: counts as ready
     bool go = false;         // TEAM SELECT was left to start the battle (not back to BATTLE SELECT)
     bool setup_done = false; // the battle picked in the launcher (netplay_battle) is in BATTLE SELECT's rows
+    bool launcher = false;   // the session's battles come from the launcher: TEAM SELECT goes by itself
+    BattleSetup next;        // between battles: the host's next battle, from its input (launcher_link_input)
     struct Swap { u32 at = 0, old = 0; u8 code[8] = {}; } swaps[2]; // lines that read something else until the menus' frame is over
     int nswaps = 0;
     int players = 0;
@@ -1104,7 +1110,95 @@ void flow_ask(CPU* c, int p) { // opens player p's dialog
     g.sound(SND_SELECT);
 }
 
+// ---------------------------------------------------------------- offline: a quick battle against the computer
+// --battle-now (g_quick): from HOME the menus are driven as a player would, MULTIPLAYER, TEAM SELECT with the player's
+// team and computer teams at full strength, BATTLE SELECT with the battle asked for (every battle open, as online), and
+// START, once. Then the players' own buttons again: after the battle the menus are the game's as ever.
+struct Quick {
+    bool done = false, resolved = false;
+    int map = 0, type = 0, cpus = 1;
+    int frame = 0;            // menu frames driven: START goes down every other one
+    int stuck = 0;            // menu frames on a screen this does not know
+} q;
+const u32 MAP_FILE = ra(0x800CDBB4u);      // -> BATTLE SELECT's maps: +4 per map a u16 count and a u16 first record;
+                                           // records of 4 bytes (most players, battle type, u16 level)
+const u32 RECORD_TYPE[4] = {1, 4, 3, 2};   // the record type of BS_TYPE 0..3
+
+// the map, battle type and computer teams asked for, as the map has them: the first type the map has (or the one
+// asked for, if it has it), as many computer teams as its record holds (at most the 3 the screen has)
+void quick_resolve() {
+    q.resolved = true;
+    q.map = g_quick.map;
+    if (!g_quick.map_id.empty()) {
+        const int f = cd_pack_file_by_id(g_quick.map_id);
+        if (f < 0) plog("quick battle: no custom level %s: the first map instead\n", g_quick.map_id.c_str());
+        q.map = f < 0 ? 0 : f;
+    }
+    const u32 t = r32(MAP_FILE) | 0x80000000u, file = extra_rec((u32)q.map);
+    int most[4] = {0, 0, 0, 0};
+    if ((t & RAM_MASK) && (t & RAM_MASK) < RAM_BYTES - 0x1000) {
+        const u32 n = r16(t + 4 + 4 * file), first = r16(t + 6 + 4 * file);
+        for (u32 i = 0; i < n && i < 8; i++) {
+            const u32 rec = t + (first + i) * 4, players = r8(rec), type = extra_type((u32)q.map, r8(rec + 1));
+            for (int k = 0; k < 4; k++) if (type == RECORD_TYPE[k]) most[k] = std::max(most[k], (int)players);
+        }
+    }
+    q.type = -1;
+    if (g_quick.type >= 0 && g_quick.type < 4 && most[g_quick.type]) q.type = g_quick.type;
+    for (int k = 0; k < 4 && q.type < 0; k++) if (most[k]) q.type = k;
+    if (q.type < 0) { q.type = 0; most[0] = 2; plog("quick battle: map %d has no battle records: Death Match\n", q.map); }
+    q.cpus = std::clamp(g_quick.cpus >= 0 ? std::min(g_quick.cpus, most[q.type] - 1) : most[q.type] - 1, 1, TS_TEAMS - 1);
+    plog("quick battle: map %d, battle type %d, %d computer teams (the map holds %d)\n", q.map, q.type, q.cpus, most[q.type]);
+}
+
+bool quick_pre(CPU* c) {
+    if (q.done || !g_quick.on || netplay_active() || netplay_lobby().stage != LOBBY_OFF) return false;
+    if (r32(HOME_FN) != HOME_SIG0 || r32(HOME_FN + 4) != HOME_SIG1 || r32(MNU_RUN) != 1) return false;
+    if (!q.resolved) quick_resolve();
+    const int state = (int)r32(MNU_STATE);
+    Keys out[FLOW_MAX] = {};
+    const bool down = (++q.frame & 1) != 0;   // a press every other frame: each one a new button
+    if (state == 0) { // HOME: MULTIPLAYER
+        w16(HOME_SEL, (u16)SEL_MULTI);
+        if (down) out[0] = Keys{PAD_CROSS, PAD_CROSS};
+    } else if (state == 1) { // TEAM SELECT: the player's team and the computer's, then on
+        for (int i = 0; i < TS_TEAMS; i++) {
+            const u32 slot = TS_SLOTS + 24 * i;
+            if (i == 0) { w16(slot + 14, 2); }
+            else if (i <= q.cpus) { w16(slot + 14, 1); w16(slot + 16, 1); w16(slot + 12, (u16)i); }
+            else { w16(slot + 14, 0); w16(slot + 16, 0); w16(slot + 12, TS_GREY); }
+            w16(slot + 18, MAX_STRENGTH);
+            w16(slot + 4, 1);
+        }
+        if (r16(TS_SLOTS + 12) == 1 || r16(TS_SLOTS + 12) == 2 || (q.cpus >= 3 && r16(TS_SLOTS + 12) == 3)) w16(TS_SLOTS + 12, 0);
+        w16(TS_CURSOR, 0);
+        w32(TS_EDIT, 1);
+        if (down) out[0] = Keys{PAD_START, PAD_START};
+    } else if (state == 2) { // BATTLE SELECT: the battle, then START
+        flow_open(c, true);
+        w16(BS_TYPE, (u16)q.type);
+        w16(BS_MAP, (u16)q.map);
+        w16(BS_LIMIT, (u16)std::clamp(g_quick.limit, 0, 4));
+        w16(BS_TOYS, (u16)std::clamp(g_quick.toys, 0, 24));
+        w16(BS_GHOSTS, 0);
+        w8(BS_HELP + extra_file((u32)q.map), 0);   // no help screen in the way (it waits for its own button)
+        if ((s16)r16(BS_COUNTDOWN) >= 0) { // started: from here the player's own buttons
+            q.done = true;
+            plog("quick battle: started\n");
+            return false;
+        }
+        if (down) out[0] = Keys{PAD_START, PAD_START};
+    } else if (++q.stuck > 600) { // 10 s on a screen this does not know: the player's own buttons
+        q.done = true;
+        plog("quick battle: menu screen %d is not on the way: left to the player\n", state);
+        return false;
+    }
+    flow_apply(1, out);
+    return true;
+}
+
 void flow_pre(CPU* c) {
+    if (quick_pre(c)) return;
     f.nswaps = 0;
     f.draw = DRAW_NONE;
     if (r32(HOME_FN) != HOME_SIG0 || r32(HOME_FN + 4) != HOME_SIG1 || r32(MNU_RUN) != 1 || !netplay_active()) {
@@ -1140,6 +1234,14 @@ void flow_pre(CPU* c) {
     if (f.phase != was) plog("online menu: flow %d (screen %d, %d players)\n", (int)f.phase, state, n);
     online_series_menus();
 
+    // between battles the host's launcher sends the next battle as one frame of the host's input: the right stick at
+    // 0x5A, 0xA5 (no hand holds it there), the left stick type << 6 | map and limit << 5 | toys. Every game reads it
+    // from the session's input on the same frame; the pad then reads as untouched.
+    if (f.phase == P_BATTLE && g_pads[0].rx == 0x5A && g_pads[0].ry == 0xA5) {
+        f.next = BattleSetup{1, (u8)(g_pads[0].lx >> 6), (u8)(g_pads[0].lx & 63), (u8)(g_pads[0].ly >> 5), (u8)(g_pads[0].ly & 31)};
+        g_pads[0].buttons = 0;
+        g_pads[0].lx = g_pads[0].ly = g_pads[0].rx = g_pads[0].ry = 0x80;
+    }
     Keys in[FLOW_MAX], out[FLOW_MAX];
     flow_read(n, in);
     if (f.phase == P_BATTLE || f.phase == P_TEAMS) { // quick chat: this machine's player only (it sends it)
@@ -1227,7 +1329,7 @@ void flow_pre(CPU* c) {
         flow_text(STR_CONTINUE, "START");
         const u16 arrows = PAD_LEFT | PAD_RIGHT;
         bool all = true, sound = false;
-        const bool from_launcher = netplay_battle().on != 0; // everyone ready at once, the battle starts by itself
+        const bool from_launcher = f.launcher; // everyone ready at once, the battle starts by itself
         for (int i = 1; i < n; i++) {
             if (from_launcher) f.ready[i] = true;
             if (netplay_player_gone(who[i]) || f.left[who[i]]) { f.ready[i] = f.gone[i] = true; continue; } // nobody waits for it
@@ -1270,8 +1372,10 @@ void flow_pre(CPU* c) {
         return;
     }
     flow_open(c, true); // every frame: the game may make its lists again
-    const BattleSetup bs = netplay_battle();
-    if (bs.on && !f.setup_done) { // the battle picked in the launcher: in the rows, then NEXT as the host pressed it
+    const BattleSetup bs = f.next.on ? f.next : f.setup_done ? BattleSetup{} : netplay_battle();
+    if (bs.on && bs.type < 4 && bs.limit < 5 && bs.toys < 25) { // the launcher's battle: in the rows, then NEXT as the host
+        f.next = BattleSetup{};
+        f.launcher = true;
         w16(BS_TYPE, bs.type);
         w16(BS_MAP, bs.map);
         w16(BS_LIMIT, bs.limit);
@@ -1622,4 +1726,29 @@ void online_menu_frame(CPU* c) {
     }
     netplay_room_list(s.screen == LIST || s.screen == CREATE); // asks the server only while these are open
     act(action);
+}
+
+QuickBattle g_quick;
+
+// --battle-now [map=N|id] [type=0-3] [cpus=1-3] [limit=0-4] [toys=0-24]: map N is BATTLE SELECT's (0-47), anything
+// else a custom level's id
+bool quick_battle_args(int argc, char** argv) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--battle-now") != 0) continue;
+        g_quick.on = true;
+        for (int k = i + 1; k < argc && strchr(argv[k], '=') && argv[k][0] != '-'; k++) {
+            const std::string a = argv[k], key = a.substr(0, a.find('=')), v = a.substr(a.find('=') + 1);
+            const bool num = !v.empty() && v.find_first_not_of("0123456789") == std::string::npos;
+            if (key == "map" && num) g_quick.map = std::clamp(atoi(v.c_str()), 0, 63);
+            else if (key == "map") g_quick.map_id = v;
+            else if (key == "type") g_quick.type = v == "auto" ? -1 : atoi(v.c_str());
+            else if (key == "cpus") g_quick.cpus = v == "auto" ? -1 : atoi(v.c_str());
+            else if (key == "limit") g_quick.limit = atoi(v.c_str());
+            else if (key == "toys") g_quick.toys = atoi(v.c_str());
+        }
+        plog("quick battle: asked for (map %s, type %d, computer teams %d)\n",
+             g_quick.map_id.empty() ? std::to_string(g_quick.map).c_str() : g_quick.map_id.c_str(), g_quick.type, g_quick.cpus);
+        return true;
+    }
+    return false;
 }

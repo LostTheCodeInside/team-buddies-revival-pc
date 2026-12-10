@@ -25,6 +25,13 @@ typedef uint16_t u16;
 
 u32 rd16(const u8* p) { return (u32)p[0] | (u32)p[1] << 8; }
 u32 rd32(const u8* p) { return rd16(p) | rd16(p + 2) << 16; }
+u32 be32(const u8* p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+
+int paeth(int a, int b, int c) {
+    const int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
 
 }  // namespace
 
@@ -341,8 +348,22 @@ bool inflate(const u8* in, size_t n, std::vector<u8>& out, size_t limit) {
     return inf.run();
 }
 
-bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::vector<u8>>>& files, std::string& err) {
-    files.clear();
+std::vector<u8> make_tim(const std::vector<u32>& rgba, int pw, int ph, int w, int h) {
+    std::vector<u8> out(20 + (size_t)w * h * 2, 0);
+    const u32 head[5] = {0x10, 2, 12 + (u32)(w * h * 2), 0, (u32)w | (u32)h << 16};
+    memcpy(out.data(), head, 20);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const u32 c = rgba[(size_t)(y * ph / h) * pw + (size_t)(x * pw / w)];
+            u16 v = (u16)(((c >> 3) & 31) | (((c >> 11) & 31) << 5) | (((c >> 19) & 31) << 10));
+            if (!v) v = 0x8000;
+            memcpy(&out[20 + 2 * ((size_t)y * w + x)], &v, 2);
+        }
+    return out;
+}
+
+bool unzip_each(const std::vector<u8>& zip, u32 max_files, u64 max_bytes,
+                const std::function<bool(const std::string&, u32, std::vector<u8>&)>& fn, std::string& err) {
     const size_t n = zip.size();
     if (n < 22) { err = "not a zip file"; return false; }
     // the end of central directory record: the last "PK\5\6" with room for its comment
@@ -352,21 +373,20 @@ bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::v
         if (e == 0 || n - e > 22 + 65535) { err = "not a zip file"; return false; }
     }
     const u32 count = rd16(&zip[e + 10]), dir_size = rd32(&zip[e + 12]), dir_at = rd32(&zip[e + 16]);
-    if ((u64)dir_at + dir_size > e || count > 4096) { err = "a damaged zip file"; return false; }
-    u64 total = 0;
+    if ((u64)dir_at + dir_size > e || count > max_files) { err = count > max_files ? "too many files" : "a damaged zip file"; return false; }
     for (size_t at = dir_at, i = 0; i < count; i++) {
         if (at + 46 > e || rd32(&zip[at]) != 0x02014B50u) { err = "a damaged zip file"; return false; }
-        const u32 flags = rd16(&zip[at + 8]), method = rd16(&zip[at + 10]), crc = rd32(&zip[at + 16]);
+        const u32 made_by = rd16(&zip[at + 4]), flags = rd16(&zip[at + 8]), method = rd16(&zip[at + 10]), crc = rd32(&zip[at + 16]);
         const u32 csize = rd32(&zip[at + 20]), usize = rd32(&zip[at + 24]);
-        const u32 nl = rd16(&zip[at + 28]), xl = rd16(&zip[at + 30]), cl = rd16(&zip[at + 32]), local = rd32(&zip[at + 42]);
+        const u32 nl = rd16(&zip[at + 28]), xl = rd16(&zip[at + 30]), cl = rd16(&zip[at + 32]), attr = rd32(&zip[at + 38]);
+        const u32 local = rd32(&zip[at + 42]);
         if (at + 46 + nl > e) { err = "a damaged zip file"; return false; }
         std::string name((const char*)&zip[at + 46], nl);
         at += 46 + (size_t)nl + xl + cl;
         if (name.empty() || name.back() == '/') continue;   // a folder
         if (flags & 1) { err = name + " is encrypted"; return false; }
         if (method != 0 && method != 8) { err = name + ": unsupported compression (only stored or deflated)"; return false; }
-        total += usize;
-        if (usize > MAX_PACKAGE_BYTES || total > 2ull * MAX_PACKAGE_BYTES) { err = name + " is too big"; return false; }
+        if (usize > max_bytes) { err = name + " is too big"; return false; }
         if ((u64)local + 30 > n || rd32(&zip[local]) != 0x04034B50u) { err = "a damaged zip file"; return false; }
         const size_t data = (size_t)local + 30 + rd16(&zip[local + 26]) + rd16(&zip[local + 28]);
         if ((u64)data + csize > n) { err = "a damaged zip file"; return false; }
@@ -381,9 +401,21 @@ bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::v
         }
         if (crc32(out.data(), out.size()) != crc) { err = name + ": damaged (CRC)"; return false; }
         for (char& ch : name) if (ch == '\\') ch = '/';
-        files.emplace_back(name, std::move(out));
+        const u32 mode = (made_by >> 8) == 3 ? attr >> 16 : 0;   // made on Unix: the file's mode in the high half
+        if (!fn(name, mode, out)) return false;
     }
     return true;
+}
+
+bool unzip(const std::vector<u8>& zip, std::vector<std::pair<std::string, std::vector<u8>>>& files, std::string& err) {
+    files.clear();
+    u64 total = 0;
+    return unzip_each(zip, 4096, MAX_PACKAGE_BYTES, [&](const std::string& name, u32, std::vector<u8>& data) {
+        total += data.size();
+        if (total > 2ull * MAX_PACKAGE_BYTES) { err = name + " is too big"; return false; }
+        files.emplace_back(name, std::move(data));
+        return true;
+    }, err);
 }
 
 std::vector<u8> make_bind(const std::vector<std::pair<std::string, std::vector<u8>>>& files) {
@@ -442,12 +474,29 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
     const std::vector<u8>* manifest = nullptr;
     const std::vector<u8>* whole = nullptr;
+    const std::vector<u8>* loading = nullptr;
     std::vector<std::pair<std::string, std::vector<u8>>> parts;
     for (const auto& f : files) {
         if (f.first.compare(0, top.size(), top)) continue;
         const std::string rel = lower(f.first.substr(top.size()));
         if (rel == "manifest.json") manifest = &f.second;
         else if (rel == "level.bind") whole = &f.second;
+        else if (rel == "loading.png") loading = &f.second;
+        else if (rel.compare(0, 6, "rules/") == 0) {   // rules/deathmatch.bin ...: the battle's mission script
+            const std::string t = rel.substr(6);
+            const u32 mode = t == "deathmatch.bin" ? DEATHMATCH : t == "bombball.bin" ? BOMBBALL : t == "domination.bin" ? DOMINATION
+                             : t == "capture.bin" ? CAPTURE : 0;
+            if (!mode) { err = "rules/" + t + ": the name must be deathmatch, bombball, domination or capture .bin"; return false; }
+            if (f.second.size() < 0x38 || f.second.size() > (256u << 10)) { err = "rules/" + t + " is not a mission script"; return false; }
+            out.rules.emplace_back(mode, f.second);
+        } else if (rel.compare(0, 6, "units/") == 0) {   // units/STCOMMANDO.BIN ...: unit stats, in place of the base map's
+            std::string n = rel.substr(6);
+            for (char& ch : n) if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+            bool ok = n.size() > 6 && n.size() < 32 && n.compare(0, 2, "ST") == 0 && n.compare(n.size() - 4, 4, ".BIN") == 0;
+            for (char ch : n) ok = ok && ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.');
+            if (!ok || f.second.size() > (64u << 10)) { err = "units/" + n + ": not a unit stats file (ST<NAME>.BIN)"; return false; }
+            out.units.emplace_back(n, f.second);
+        }
         else if (rel.compare(0, 6, "level/") == 0 && rel.find('/', 6) == std::string::npos) parts.push_back(f);
         else if (rel.compare(0, 9, "textures/") == 0 && rel.size() == 9 + 20 && rel.compare(25, 4, ".png") == 0) {
             u64 h = 0;
@@ -460,18 +509,11 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             if (hex) out.textures.emplace_back(h, f.second);
         }
     }
-    // the pictures' sizes from their headers, before any is read (PNG_MAX_SIDE, MAX_LEVEL_PIXELS)
-    auto png_size = [](const std::vector<u8>& d, u32& w, u32& h) {
-        static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
-        if (d.size() < 8 + 8 + 13 || memcmp(d.data(), sig, 8) || memcmp(d.data() + 12, "IHDR", 4)) return false;
-        w = (u32)d[16] << 24 | (u32)d[17] << 16 | (u32)d[18] << 8 | d[19];
-        h = (u32)d[20] << 24 | (u32)d[21] << 16 | (u32)d[22] << 8 | d[23];
-        return true;
-    };
+    // the pictures' sizes, before any is read (PNG_MAX_SIDE, MAX_LEVEL_PIXELS)
     u64 pixels = 0;
     auto picture = [&](const std::vector<u8>& png, const std::string& name) {
         u32 w = 0, h = 0;
-        if (!png_size(png, w, h)) { err = name + " is not a PNG"; return false; }
+        if (!png_size(png.data(), png.size(), w, h)) { err = name + " is not a PNG"; return false; }
         if (!w || !h || w > PNG_MAX_SIDE || h > PNG_MAX_SIDE) {
             err = name + " is " + std::to_string(w) + " x " + std::to_string(h) + ": at most " + std::to_string(PNG_MAX_SIDE) +
                   " on each side";
@@ -484,6 +526,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
         return true;
     };
+    if (loading && !picture(*loading, "loading.png")) return false;
     for (const auto& t : out.textures) {
         char name[40];
         snprintf(name, sizeof name, "textures/%016llx.png", (unsigned long long)t.first);
@@ -522,14 +565,65 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         return false;
     }
     out.base = (int)base->num;
+    auto mode_of = [](const Json& v) -> u32 {
+        const std::string s = v.kind == Json::STR ? lower(v.str) : "";
+        return s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION : s == "capture" ? CAPTURE : 0;
+    };
     if (const Json* modes = m.get("modes")) {
         if (modes->kind != Json::ARR) { err = "manifest.json: \"modes\" must be a list"; return false; }
         for (const Json& v : modes->arr) {
-            const std::string s = v.kind == Json::STR ? lower(v.str) : "";
-            const u32 bit = s == "deathmatch" ? DEATHMATCH : s == "bombball" ? BOMBBALL : s == "domination" ? DOMINATION :
-                            s == "capture" ? CAPTURE : 0;
-            if (!bit) { err = "manifest.json: unknown mode \"" + s + "\""; return false; }
+            const u32 bit = mode_of(v);
+            if (!bit) { err = "manifest.json: unknown mode \"" + (v.kind == Json::STR ? v.str : std::string("?")) + "\""; return false; }
             out.modes |= bit;
+        }
+    }
+    if (const Json* mu = m.get("music")) {
+        if (!whole_in(*mu, 0, 7)) {
+            err = "manifest.json: \"music\" must be one of the game's tracks, 0 to 7";
+            return false;
+        }
+        out.music = (int)mu->num;
+    }
+    if (const Json* cr = m.get("crates")) {   // [[normal, mega] x 6]
+        bool ok = cr->kind == Json::ARR && cr->arr.size() == 6;
+        for (size_t i = 0; ok && i < cr->arr.size(); i++) {
+            const Json& pr = cr->arr[i];
+            ok = pr.kind == Json::ARR && pr.arr.size() == 2;
+            for (size_t k = 0; ok && k < 2; k++)
+                ok = whole_in(pr.arr[k], 0, 179);
+            if (ok) out.crates.emplace_back((int)pr.arr[0].num, (int)pr.arr[1].num);
+        }
+        if (!ok) { err = "manifest.json: \"crates\" must be 6 pairs of toys [normal, mega], 0 to 179"; return false; }
+    }
+    // format 2: {"type": "capture", "players": 4, "rules": 6}, one per battle type
+    if (const Json* battles = m.get("battles")) {
+        if (battles->kind != Json::ARR || battles->arr.empty() || battles->arr.size() > 4) {
+            err = "manifest.json: \"battles\" must be a list of 1 to 4 battles";
+            return false;
+        }
+        out.modes = 0;
+        for (const Json& b : battles->arr) {
+            const Json* t = b.kind == Json::OBJ ? b.get("type") : nullptr;
+            Battle bt;
+            bt.mode = t ? mode_of(*t) : 0;
+            if (!bt.mode) { err = "manifest.json: a battle's \"type\" must be deathmatch, bombball, domination or capture"; return false; }
+            if (out.modes & bt.mode) { err = "manifest.json: two battles of the same type"; return false; }
+            if (const Json* pl = b.get("players")) {
+                if (!whole_in(*pl, 2, 6)) {
+                    err = "manifest.json: a battle's \"players\" must be 2 to 6";
+                    return false;
+                }
+                bt.players = (int)pl->num;
+            }
+            if (const Json* r = b.get("rules")) {
+                if (!whole_in(*r, 0, 45)) {
+                    err = "manifest.json: a battle's \"rules\" must be one of the game's maps, 0 to 45";
+                    return false;
+                }
+                bt.rules = (int)r->num;
+            }
+            out.modes |= bt.mode;
+            out.battles.push_back(bt);
         }
     }
     if (whole) {
@@ -568,8 +662,144 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         const u32 at = rd32(&out.level[8 + 40 * i + 32]), size = rd32(&out.level[8 + 40 * i + 36]);
         if ((u64)at + size > out.level.size()) { err = "the level's BIND is damaged"; return false; }
     }
+    if (loading) {   // the loading picture: made a TIM when the disc's size is known (cdrom.cpp)
+        Image img;
+        if (!png_read(loading->data(), loading->size(), img) || img.w < 1 || img.h < 1) { err = "loading.png is not a PNG this game reads"; return false; }
+        out.loading = std::move(img.rgba);
+        out.loading_w = img.w;
+        out.loading_h = img.h;
+    }
     out.hash = fnv(bytes.data(), bytes.size());
     return true;
+}
+
+bool png_size(const u8* d, size_t n, u32& w, u32& h) {
+    static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    if (n < 8 + 8 + 13 || memcmp(d, sig, 8) || memcmp(d + 12, "IHDR", 4)) return false;
+    w = be32(d + 16);
+    h = be32(d + 20);
+    return true;
+}
+
+bool png_read(const u8* d, size_t n, Image& img) {
+    static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    if (n < 8 || memcmp(d, sig, 8)) return false;
+    u32 w = 0, h = 0;
+    int depth = 0, type = -1, inter = 0;
+    std::vector<u8> idat, pal, trns;
+    for (size_t at = 8; at + 12 <= n;) {
+        const u32 len = be32(d + at);
+        if (len > n - at - 12) return false;
+        const u8* t = d + at + 4;
+        const u8* c = t + 4;
+        if (!memcmp(t, "IHDR", 4) && len >= 13) {
+            w = be32(c); h = be32(c + 4); depth = c[8]; type = c[9]; inter = c[12];
+        } else if (!memcmp(t, "PLTE", 4)) pal.assign(c, c + len);
+        else if (!memcmp(t, "tRNS", 4)) trns.assign(c, c + len);
+        else if (!memcmp(t, "IDAT", 4)) idat.insert(idat.end(), c, c + len);
+        else if (!memcmp(t, "IEND", 4)) break;
+        at += 12 + (size_t)len;
+    }
+    if (!w || !h || w > PNG_MAX_SIDE || h > PNG_MAX_SIDE || inter) return false;
+    int channels;
+    switch (type) {
+    case 0: channels = 1; break;
+    case 2: channels = 3; break;
+    case 3: channels = 1; break;
+    case 4: channels = 2; break;
+    case 6: channels = 4; break;
+    default: return false;
+    }
+    if (type == 3 ? (depth != 1 && depth != 2 && depth != 4 && depth != 8) : depth != 8) return false;
+    if (idat.size() < 6) return false;
+    const size_t bpp = std::max<size_t>(1, (size_t)channels * depth / 8);   // bytes per pixel, for the filters
+    const size_t row = ((size_t)w * channels * depth + 7) / 8;
+    std::vector<u8> raw;
+    if (!inflate(idat.data() + 2, idat.size() - 2, raw, (row + 1) * h) || raw.size() != (row + 1) * h) return false;
+    std::vector<u8> prev(row, 0), cur(row);
+    img.w = (int)w;
+    img.h = (int)h;
+    img.rgba.assign((size_t)w * h, 0);
+    for (u32 y = 0; y < h; y++) {
+        const u8* in = &raw[(row + 1) * y];
+        const int f = in[0];
+        for (size_t i = 0; i < row; i++) {
+            const int a = i >= bpp ? cur[i - bpp] : 0, b = prev[i], cc = i >= bpp ? prev[i - bpp] : 0;
+            int v = in[1 + i];
+            switch (f) {
+            case 0: break;
+            case 1: v += a; break;
+            case 2: v += b; break;
+            case 3: v += (a + b) / 2; break;
+            case 4: v += paeth(a, b, cc); break;
+            default: return false;
+            }
+            cur[i] = (u8)v;
+        }
+        for (u32 x = 0; x < w; x++) {
+            u32 r, g, b, a = 255;
+            if (type == 3) {
+                const u32 bit = x * depth, idx = (cur[bit / 8] >> (8 - depth - bit % 8)) & ((1u << depth) - 1);
+                if (idx * 3 + 2 >= pal.size()) return false;
+                r = pal[idx * 3]; g = pal[idx * 3 + 1]; b = pal[idx * 3 + 2];
+                if (idx < trns.size()) a = trns[idx];
+            } else {
+                const u8* p = &cur[(size_t)x * channels];
+                r = p[0];
+                g = channels >= 3 ? p[1] : p[0];
+                b = channels >= 3 ? p[2] : p[0];
+                if (channels == 2) a = p[1];
+                if (channels == 4) a = p[3];
+            }
+            img.rgba[(size_t)y * w + x] = r | g << 8 | b << 16 | a << 24;
+        }
+        prev.swap(cur);
+    }
+    return true;
+}
+
+std::vector<u8> png_write(const Image& img) {
+    std::vector<u8> out = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    auto chunk = [&](const char* type, const std::vector<u8>& data) {
+        const u32 n = (u32)data.size();
+        const u8 len[4] = {(u8)(n >> 24), (u8)(n >> 16), (u8)(n >> 8), (u8)n};
+        out.insert(out.end(), len, len + 4);
+        const size_t at = out.size();
+        out.insert(out.end(), type, type + 4);
+        out.insert(out.end(), data.begin(), data.end());
+        const u32 c = crc32(&out[at], 4 + data.size());
+        const u8 cb[4] = {(u8)(c >> 24), (u8)(c >> 16), (u8)(c >> 8), (u8)c};
+        out.insert(out.end(), cb, cb + 4);
+    };
+    const u32 w = (u32)img.w, h = (u32)img.h;
+    chunk("IHDR", {(u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w, (u8)(h >> 24), (u8)(h >> 16), (u8)(h >> 8), (u8)h, 8, 6, 0, 0, 0});
+    std::vector<u8> raw;
+    raw.reserve(((size_t)w * 4 + 1) * h);
+    for (u32 y = 0; y < h; y++) {
+        raw.push_back(0);
+        for (u32 x = 0; x < w; x++) {
+            const u32 p = img.rgba[(size_t)y * w + x];
+            const u8 px[4] = {(u8)p, (u8)(p >> 8), (u8)(p >> 16), (u8)(p >> 24)};
+            raw.insert(raw.end(), px, px + 4);
+        }
+    }
+    std::vector<u8> z = {0x78, 0x01};   // zlib, stored blocks
+    for (size_t at = 0; at < raw.size() || at == 0;) {
+        const size_t n = std::min<size_t>(65535, raw.size() - at);
+        const bool last = at + n >= raw.size();
+        z.push_back(last ? 1 : 0);
+        z.push_back((u8)n); z.push_back((u8)(n >> 8)); z.push_back((u8)~n); z.push_back((u8)(~n >> 8));
+        z.insert(z.end(), raw.begin() + (long)at, raw.begin() + (long)(at + n));
+        at += n;
+        if (last) break;
+    }
+    u32 a = 1, b = 0;
+    for (u8 v : raw) { a = (a + v) % 65521; b = (b + a) % 65521; }
+    const u32 ad = b << 16 | a;
+    z.push_back((u8)(ad >> 24)); z.push_back((u8)(ad >> 16)); z.push_back((u8)(ad >> 8)); z.push_back((u8)ad);
+    chunk("IDAT", z);
+    chunk("IEND", {});
+    return out;
 }
 
 std::vector<std::string> list(const std::string& dir) {

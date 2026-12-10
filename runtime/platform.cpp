@@ -768,6 +768,12 @@ void platform_show_window() {
     }
 }
 
+void platform_hide_window() {
+    if (!s_hwnd) return;
+    if (g_settings.display != DISPLAY_WINDOW) set_fullscreen(false); // it comes back as it was (platform_show_window)
+    ShowWindow(s_hwnd, SW_HIDE);
+}
+
 void platform_hold_frame() {
     s_ctx->Flush(); // the frame's drawing goes to the GPU as a present would send it
     platform_frame_pace();

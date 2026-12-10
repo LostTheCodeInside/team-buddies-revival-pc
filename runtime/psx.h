@@ -292,11 +292,14 @@ void platform_present_image(const u32* rgba, int w, int h, int stride, bool enab
 void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enabled);
 void platform_hold_frame();           // a frame that is not shown: the window keeps its picture
 void platform_show_window();          // a window created hidden (--background) comes up, in front
+void platform_hide_window();          // and goes away again (between battles: the launcher shows)
 // the launcher's ONLINE page (launcher_link.cpp): --background (no window and no sound until the match begins) and
 // --control PORT (the waiting room's state to the launcher, its commands back)
 void launcher_link_start(int argc, char** argv);
 bool launcher_background();
 void launcher_link_tick();            // every frame, game thread
+void launcher_link_input();           // every frame, before netplay_sync: the host's next battle in its own input
+void launcher_link_bye(const char* why); // a session ended: why, for the launcher to say when it shows again
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
                                       // pacing, not counted); shot: saved as a screenshot (test harness)
 void platform_loading_sound(const s16* stereo, int frames); // fast loading: never through audible sound
@@ -331,6 +334,7 @@ void hud_modern_frame();              // a frame was shown: what its HUD groups 
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;
 extern std::string g_base_dir;
+extern std::string g_log_path; // where plog writes: empty is teambuddies.log next to the game (TB_LOG: another)
 extern std::string g_ini_path; // teambuddies.ini, or TB_INI (test harness)
 
 // ------------------------------------------------------------------ icons (button prompts follow the input device)
@@ -396,6 +400,15 @@ void netplay_ids(const std::vector<u8>& exe, u64& build, u64& disc); // what the
 // the battle a session starts with (the launcher's ONLINE page: the host picks it before START, every game gets it
 // with START): BATTLE SELECT's rows as the game keeps them (online_menu.cpp BS_*); on = 0: picked in BATTLE SELECT
 struct BattleSetup { u8 on = 0, type = 0, map = 0, limit = 1, toys = 0; };
+// --battle-now (online_menu.cpp): from the start straight into a battle against computer teams, as the launcher's
+// Quick battle asks: map = BATTLE SELECT's map, or map_id a custom level's id (cdrom.cpp); type 0-3 (Death Match,
+// Bomb Ball, Domination, Capture), -1 the first the map has; cpus 1-3, -1 as many as the map holds
+struct QuickBattle { bool on = false; int map = 0, type = -1, cpus = -1, limit = 1, toys = 0; std::string map_id; };
+extern QuickBattle g_quick;
+bool quick_battle_args(int argc, char** argv); // true when the command line asks for one (g_quick set)
+int cd_pack_file_by_id(const std::string& id);
+std::string cd_pack_id(u32 file);              // the custom level's id at a BATTLE SELECT file, "" none
+int cd_map_pictures(const std::string& dir);   // --map-pictures: each map from above, as PNGs   // BATTLE SELECT's file of the custom level with this id, -1 none
 void netplay_set_battle(const BattleSetup& b); // this machine's choice for a room it hosts (before START)
 BattleSetup netplay_battle();                  // the session's
 // the host's rules for an online match, the same on every machine (they come with START): radar 0 = none, 1 = the map
@@ -405,6 +418,8 @@ struct MatchRules { u8 radar = 1, stats = 0; };
 void netplay_set_rules(const MatchRules& r); // this machine's choice for a room it hosts (before START)
 MatchRules netplay_rules();                  // the session's (offline: the defaults)
 bool launcher_battle_fits(const BattleSetup& b, int players); // launcher_link.cpp: at START, for the room as it is
+BattleSetup netplay_battle_pick();             // this machine's choice (the solo room's battle, the host's next one)
+BattleSetup netplay_room_battle();             // a client in a waiting room: the host's choice so far
 bool netplay_active();
 // the ping chip (display only): this machine's round trip to each other player of the session, in ms (-1 not
 // known: no answer yet, or an older build), renewed about once a second. via: 0 direct, 1 through the host,

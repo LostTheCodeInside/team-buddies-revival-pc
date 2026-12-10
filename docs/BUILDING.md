@@ -68,9 +68,9 @@ The launcher reads which disc the chosen `.cue` is and starts `TeamBuddies` for 
 for the European one (it says so when that game is not in the folder). `misses.txt` is shared by the two games:
 keep `./build_mac.sh misses` to one of them at a time.
 
-The same with `./build.sh` on Linux. On Windows `set SEEDS=extra_seeds_pal.txt`, `set GEN=generated-pal` and
-`set DISC=...` before `build.bat`: it has no `GAME` yet and its output always goes to `build\`, so a USA build
-and a European one take turns there (name the European one `TeamBuddiesEU.exe` by hand for the launcher).
+The same with `./build.sh` on Linux. On Windows `set GAME=TeamBuddiesEU`, `set SEEDS=extra_seeds_pal.txt`,
+`set GEN=generated-pal` and `set DISC=...` before `build.bat`: `build\TeamBuddiesEU.exe` goes next to the USA
+build's `TeamBuddies.exe` (objects in `build\obj-TeamBuddiesEU\` and `build\gen-TeamBuddiesEU\`).
 
 `extra_seeds_pal.txt` holds the code the recompiler misses on that disc, like `extra_seeds.txt` for the USA one.
 `RECOMP_FLAGS=--no-patches` recompiles a disc plain, without any patch table (also a build of the game that has
