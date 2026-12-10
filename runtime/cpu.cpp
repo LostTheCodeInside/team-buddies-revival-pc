@@ -57,7 +57,7 @@ const char* game_region() {
     return "";
 }
 
-static inline u32 ram32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
+static inline u32 ram32(u32 a) { u32 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~3u)), 4); return v; }
 
 static bool image_active(int img) {
     const RecImage& im = g_rec_images[img];
@@ -82,8 +82,8 @@ static LookupCache s_cache[8192];
 
 RecFn rec_lookup(u32 a) {
     u32 p = a & 0x1FFFFFFF;
-    if (p >= 0x00800000) return nullptr;
-    a = 0x80000000u | (p & 0x1FFFFF);
+    if (p >= RAM_BYTES) return nullptr;
+    a = 0x80000000u | (p & RAM_MASK);
     LookupCache& lc = s_cache[(a >> 2) & 8191];
     const std::vector<int>* v;
     if (lc.addr == a && lc.v) v = lc.v;
@@ -107,7 +107,7 @@ RecFn rec_lookup(u32 a) {
 // ---------------------------------------------------------------- misses (fed back into the recompiler)
 static std::unordered_set<u32> s_missed;
 static void note_miss(u32 pc) {
-    pc = 0x80000000u | (pc & 0x1FFFFF);
+    pc = 0x80000000u | (pc & RAM_MASK);
     if (!s_missed.insert(pc).second) return;
     const char* id = "*";
     static std::string ids[32];

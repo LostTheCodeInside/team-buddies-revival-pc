@@ -8,6 +8,7 @@
 #include "update.h"
 #include "update_impl.h" // release_notes: the snapshots feed it a release as GitHub sends it
 #include "online.h"
+#include "tbmap.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -72,7 +73,7 @@ static std::wstring s_dir;         // folder of the launcher (and the game)
 static std::string s_ini;          // teambuddies.ini (TB_INI overrides, like the game)
 static std::wstring s_saves;       // savedata/SLUS-00869 (TB_CARD_DIR overrides the savedata root, like the game)
 static std::wstring s_legacy;      // folder of old cardN.mcd images
-static int s_page = 0;             // 0 play, 1 settings, 2 patch notes, 3 online
+static int s_page = 0;             // 0 play, 1 settings, 2 patch notes, 3 online, 4 maps
 static int s_tab = 0;              // settings: graphics, display, game, controls
 static bool s_game;                // the game is running
 static std::wstring s_snack;       // M3 snackbar message
@@ -573,6 +574,7 @@ enum Ids { // widget ids (segmented buttons use id*32+segment, keep these below 
     ID_ONL_ROOM = 810, // + 0..11: the listed rooms' Join buttons
     ID_ONL_START = 830, ID_ONL_LEAVE, ID_ONL_EMOTE, // ID_ONL_EMOTE + 0..3: quick chat
     ID_BT_TYPE = 840, ID_BT_MAP, ID_BT_LIMIT, ID_BT_TOYS, ID_BT_RADAR, ID_BT_STATS, // the host's battle and rules
+    ID_MAPS = 860, ID_MAPS_ADD, ID_MAPS_FOLDER, ID_MAPS_LIST, ID_MAPS_ROW = 870, // + 2 * row (+1: confirm) the Remove buttons
     ID_DLG = 900, ID_DLG_SKIP, ID_DLG_LATER, ID_DLG_UPDATE, ID_DLG_NOTES, // the update pop-up
     ID_HUD = 910, ID_HUD_KEEP, ID_HUD_USE,                                // the first start's HUD pop-up
 };
@@ -637,6 +639,8 @@ static void update_panel() {
     else if (s_update == UPD_FAILED) text(L"Couldn't reach GitHub", {28, bottom - 58, kNavW - 40, 20}, F_BODY_SMALL, col::error);
 }
 
+static void maps_scan(); // the Maps page
+
 static void nav() {
     using namespace ui;
     fill({0, 0, kNavW, H - kFooterH}, col::surface_low);
@@ -646,13 +650,15 @@ static void nav() {
     text(L"Native PC port", {29, 98, 200, 18}, F_BODY_SMALL, col::on_surface_variant);
     // top to bottom; page: s_page's value for it (Online came last, so its number is 3)
     struct Item { const wchar_t* label; wchar_t glyph; int page; } items[] = {
-        {L"Play", ic::play, 0}, {L"Online", ic::game, 3}, {L"Settings", ic::settings, 1}, {L"Patch notes", ic::notes, 2}};
+        {L"Play", ic::play, 0}, {L"Online", ic::game, 3}, {L"Maps", ic::folder, 4}, {L"Settings", ic::settings, 1},
+        {L"Patch notes", ic::notes, 2}};
+    const int n_items = (int)(sizeof items / sizeof items[0]);
     float y = 148;
     int at = 0;
-    for (int i = 0; i < 4; i++) if (items[i].page == s_page) at = i;
+    for (int i = 0; i < n_items; i++) if (items[i].page == s_page) at = i;
     float ind = anim(ID_NAV + 9, (float)at, 18); // the active indicator slides between items
     fill({16, y + ind * 56, kNavW - 32, 52}, col::secondary_container, 26);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < n_items; i++) {
         Rc r = {16, y + i * 56, kNavW - 32, 52};
         const int pg = items[i].page;
         bool sel = s_page == pg;
@@ -660,7 +666,13 @@ static void nav() {
         u32 fg = sel ? col::on_secondary_container : col::on_surface_variant;
         icon(items[i].glyph, {r.x + 16, r.y, 24, r.h}, fg, F_ICON_LARGE);
         text(items[i].label, {r.x + 56, r.y, r.w - 64, r.h}, F_LABEL, sel ? col::on_secondary_container : col::on_surface);
-        if (clicked(ID_NAV + pg, r) && s_page != pg) { s_page = pg; s_notes_scroll = 0; close_popup(); request_frame(); }
+        if (clicked(ID_NAV + pg, r) && s_page != pg) {
+            s_page = pg;
+            s_notes_scroll = 0;
+            close_popup();
+            if (pg == 4) maps_scan();
+            request_frame();
+        }
     }
     update_panel();
 }
@@ -1609,6 +1621,7 @@ static BattlePick s_pick;
 static unsigned long long s_pick_at;
 
 static std::wstring map_name(int m) {
+    for (const auto& c : room_battles().custom) if (c.first == m) return plat::from_utf8(c.second);   // a custom level
     for (const auto& n : kMapNames) if (n.map == m) return n.name;
     return L"Map " + std::to_wstring(m + 1);
 }
@@ -1696,7 +1709,7 @@ static void page_battle(Rc r, const RoomView& v) {
     }
     const int players = std::max(2, v.count);
     const float gap = 12, w = (r.w - 3 * gap) / 4;
-    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1;
+    const bool live = v.stage == 4 || v.stage == 3 || v.stage == 2 || v.stage == 1 || v.stage == 8;
     const auto label = [&](int i, const wchar_t* s) { text(s, {r.x + i * (w + gap), r.y + 22, w, 18}, F_LABEL_SMALL, col::on_surface_variant); };
     label(0, L"Type");
     label(1, L"Map");
@@ -1738,6 +1751,7 @@ static void page_room() {
     case 1: status = v.quick ? L"Looking for a room..." : L"Asking the server for a room..."; break;
     case 2: status = L"Connecting to the host..."; break;
     case 3: status = L"Getting the host's memory cards: " + std::to_wstring(v.percent) + L"%"; break;
+    case 8: status = L"Getting the host's map: " + std::to_wstring(v.percent) + L"%"; break;
     case 4: status = v.host ? (v.can_start ? L"Everyone's ready. Start when you like."
                                            : L"Waiting for players. Send them the code, or they'll find the room in the list.")
                             : L"Waiting for the host to start."; break;
@@ -1905,6 +1919,158 @@ static void page_online() {
                 online_go({"--code", r.code});
         }
     }
+}
+
+// ---------------------------------------------------------------- the Maps page
+// Custom levels (.tbmap, runtime/tbmap.h): the packages in the maps folder next to the game, which the game shows in
+// BATTLE SELECT after its own maps. Add from file copies one in (a package with the same id is replaced: an update),
+// Remove deletes it after a second click. The list is read when the page opens and after each change.
+struct MapRow {
+    std::wstring file;        // its name in the maps folder
+    bool ok = false;
+    std::wstring err;         // why the game leaves it out
+    std::wstring name, author, version, id, base, modes;
+    long long bytes = 0, level = 0;
+    int pictures = 0;
+};
+static std::vector<MapRow> s_maps;
+static int s_maps_confirm = -1;   // the row whose Remove waits for its second click
+static float s_maps_scroll = 0;
+
+static std::wstring maps_dir() { return s_dir + L"maps" + plat::kSep; }
+static bool remove_file(const std::wstring& path) {
+    std::error_code ec;
+#ifdef _WIN32
+    return std::filesystem::remove(std::filesystem::path(path), ec);
+#else
+    return std::filesystem::remove(std::filesystem::path(plat::to_utf8(path)), ec);
+#endif
+}
+static std::wstring map_name(int m);
+
+static bool read_all(const std::wstring& path, std::vector<unsigned char>& out, long long most) {
+    out.clear();
+    FILE* f = plat::open_file(path, "rb");
+    if (!f) return false;
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && (long long)out.size() <= most) out.insert(out.end(), buf, buf + n);
+    fclose(f);
+    return (long long)out.size() <= most;
+}
+
+static MapRow map_row(const std::wstring& path, const std::wstring& file) {
+    MapRow r;
+    r.file = file;
+    std::vector<unsigned char> bytes;
+    tbmap::Map m;
+    std::string err;
+    if (!read_all(path, bytes, tbmap::MAX_PACKAGE_BYTES)) err = "can't be read, or it is over " + std::to_string(tbmap::MAX_PACKAGE_BYTES >> 20) + " MB";
+    else tbmap::parse(bytes, plat::to_utf8(file), m, err);
+    r.bytes = (long long)bytes.size();
+    r.ok = err.empty();
+    r.err = plat::from_utf8(err);
+    r.name = plat::from_utf8(m.name.empty() ? plat::to_utf8(file) : m.name);
+    r.author = plat::from_utf8(m.author);
+    r.version = plat::from_utf8(m.version);
+    r.id = plat::from_utf8(m.id);
+    r.level = (long long)m.level.size();
+    r.pictures = (int)m.textures.size();
+    if (m.base >= 0) r.base = map_name(m.base);
+    static const struct { unsigned bit; const wchar_t* name; } kModes[] = {{tbmap::DEATHMATCH, L"Death Match"},
+        {tbmap::BOMBBALL, L"Bomb Ball"}, {tbmap::DOMINATION, L"Domination"}, {tbmap::CAPTURE, L"Capture"}};
+    for (const auto& k : kModes)
+        if (m.modes & k.bit) r.modes += (r.modes.empty() ? L"" : L", ") + std::wstring(k.name);
+    if (r.ok && r.modes.empty()) r.modes = L"its map's battle types";
+    return r;
+}
+
+static void maps_scan() {
+    s_maps.clear();
+    s_maps_confirm = -1;
+    for (const std::wstring& f : plat::list_files(maps_dir(), L".tbmap")) s_maps.push_back(map_row(maps_dir() + f, f));
+    std::sort(s_maps.begin(), s_maps.end(), [](const MapRow& a, const MapRow& b) { return a.name < b.name; });
+}
+
+static std::wstring kb(long long n) {
+    return n >= 1 << 20 ? std::to_wstring((n * 10 >> 20) / 10) + L"." + std::to_wstring((n * 10 >> 20) % 10) + L" MB"
+                        : std::to_wstring((n + 1023) >> 10) + L" KB";
+}
+
+// Add from file: the package checked, then copied into the maps folder (under its own id when it has one, so the
+// same level added again, or a newer version of it, replaces the one there)
+void app_map_chosen(const std::wstring& path) {
+    size_t slash = path.find_last_of(L"/\\");
+    const std::wstring file = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    MapRow r = map_row(path, file);
+    if (!r.ok) { snack(L"That's not a map the game can read: " + r.err); return; }
+    std::vector<unsigned char> bytes;
+    read_all(path, bytes, tbmap::MAX_PACKAGE_BYTES);
+    plat::make_dirs(maps_dir());
+    for (const MapRow& o : s_maps) // the same id under another file name: that one goes
+        if (o.ok && o.id == r.id && o.file != r.id + L".tbmap") remove_file(maps_dir() + o.file);
+    const std::wstring dst = maps_dir() + r.id + L".tbmap";
+    FILE* f = plat::open_file(dst, "wb");
+    const bool ok = f && fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    if (f) fclose(f);
+    maps_scan();
+    snack(ok ? L"Added " + r.name + L": it's in BATTLE SELECT after the game's maps" : L"Couldn't write to the maps folder");
+    ui::request_frame();
+}
+
+static void page_maps() {
+    using namespace ui;
+    page_header(L"Maps", L"Custom levels (.tbmap). They show in BATTLE SELECT after the game's maps.");
+    const float x = content_x(), w = content_w();
+    float bx = x;
+    const std::wstring add = L"Add from file", folder = L"Open folder";
+    const float aw = text_width(add, F_LABEL) + 18 + 8 + 48, fw = text_width(folder, F_LABEL) + 18 + 8 + 48;
+    if (button_filled(ID_MAPS_ADD, {bx, 120, aw, 40}, add, ic::download)) plat::choose_map();
+    bx += aw + 12;
+    if (button_outlined(ID_MAPS_FOLDER, {bx, 120, fw, 40}, folder, ic::folder)) {
+        plat::make_dirs(maps_dir());
+        plat::open_folder(maps_dir());
+    }
+    const Rc view = {x, 180, w, H - kFooterH - 180 - 16};
+    if (s_maps.empty()) {
+        text(L"No custom maps yet. Add a .tbmap file, or make one in the level editor (Export .tbmap).",
+             {x, view.y + 8, w, 48}, F_BODY, col::on_surface_variant, A_LEFT, true);
+        return;
+    }
+    const float row_h = 76;
+    const float total = row_h * (float)s_maps.size();
+    if (hovered(view)) s_maps_scroll -= in.wheel * 60;
+    s_maps_scroll = std::clamp(s_maps_scroll, 0.0f, std::max(0.0f, total - view.h));
+    push_clip(view);
+    for (size_t i = 0; i < s_maps.size(); i++) {
+        const MapRow& m = s_maps[i];
+        const Rc r = {x, view.y + row_h * (float)i - s_maps_scroll, w, row_h - 8};
+        if (r.y + r.h < view.y || r.y > view.y + view.h) continue;
+        fill(r, col::surface_container, 12);
+        const std::wstring title = m.name + (m.version.empty() ? L"" : L"  " + m.version) +
+                                   (m.author.empty() ? L"" : L"  \u00B7  " + m.author);
+        const std::wstring detail = m.ok ? L"In place of " + m.base + L"  \u00B7  " + m.modes + L"  \u00B7  level " + kb(m.level) +
+                                               (m.pictures ? L"  \u00B7  " + std::to_wstring(m.pictures) + L" texture pictures" : L"")
+                                         : L"Left out by the game: " + m.err;
+        const bool confirm = s_maps_confirm == (int)i;
+        const std::wstring rm = confirm ? L"Remove for good" : L"Remove";
+        const float rw = text_width(rm, F_LABEL) + 48;
+        text(title, {r.x + 20, r.y + 12, r.w - rw - 52, 24}, F_TITLE, col::on_surface);
+        text(detail, {r.x + 20, r.y + 38, r.w - rw - 52, 20}, F_BODY_SMALL, m.ok ? col::on_surface_variant : col::error);
+        const Rc b = {r.x + r.w - rw - 16, r.y + (r.h - 40) / 2, rw, 40};
+        if (confirm ? button_tonal(ID_MAPS_ROW + 2 * (int)i + 1, b, rm) : button_text(ID_MAPS_ROW + 2 * (int)i, b, rm)) {
+            if (!confirm) s_maps_confirm = (int)i;
+            else {
+                const std::wstring name = m.name;
+                const bool gone = remove_file(maps_dir() + m.file);
+                maps_scan();
+                snack(gone ? L"Removed " + name : L"Couldn't remove " + name);
+            }
+            request_frame();
+            break;
+        }
+    }
+    pop_clip();
 }
 
 static void page_notes() {
@@ -2220,6 +2386,7 @@ static void draw() {
     if (s_page == 0) page_play();
     else if (s_page == 1) page_settings();
     else if (s_page == 3) page_online();
+    else if (s_page == 4) page_maps();
     else page_notes();
     footer();
     hud_dialog();
@@ -2239,10 +2406,11 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
     ui::H = kWinH;
     struct S { int page, tab; const wchar_t* name; } list[] = {
         {0, 0, L"play"}, {1, 0, L"settings_graphics"}, {1, 1, L"settings_display"}, {1, 2, L"settings_game"}, {1, 3, L"settings_controls"}, {1, 4, L"settings_buttons"},
-        {2, 0, L"patch_notes"}, {3, 0, L"online"}};
+        {2, 0, L"patch_notes"}, {3, 0, L"online"}, {4, 0, L"maps"}};
     for (auto& s : list) {
         s_page = s.page;
         s_tab = s.tab;
+        if (s.page == 4) maps_scan();
         ui::snapshot(dir + L"launcher_" + s.name + L".png", draw, 2);
     }
     { // the ONLINE page's waiting room, as a game in the background would send it

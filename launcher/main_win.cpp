@@ -167,6 +167,17 @@ void choose_disc() {
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&ofn)) app_disc_chosen(buf); // the dialog is modal: the answer is there when it returns
 }
+void choose_map() {
+    wchar_t buf[MAX_PATH] = L"";
+    OPENFILENAMEW ofn = {sizeof ofn};
+    ofn.hwndOwner = s_hwnd;
+    ofn.lpstrFilter = L"Team Buddies custom level (*.tbmap)\0*.tbmap\0";
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Add a custom level (.tbmap)";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) app_map_chosen(buf);
+}
 static DWORD WINAPI wait_game(void* h) {
     WaitForSingleObject((HANDLE)h, INFINITE);
     DWORD code = 0;

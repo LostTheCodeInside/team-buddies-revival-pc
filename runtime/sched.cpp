@@ -112,7 +112,7 @@ static void ev_vblank(int id) {
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         t0 = t1;
         u64 h = 1469598103934665603ull; // RAM fingerprint: identical runs must match (netplay determinism)
-        for (u32 i = 0; i < 0x200000; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
+        for (u32 i = 0; i < RAM_BYTES; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
         plog("    ram %016llX\n", h);
         int platform_private_mb();
         plog("    speed %.1f fps, present %.1f ms/frame, mem %d MB\n", 60000.0 / ms, g_dbg_present_us / 60000.0, platform_private_mb());
@@ -124,7 +124,7 @@ static void ev_vblank(int id) {
     static const long long ram_dump_at = getenv("TB_RAM_DUMP") ? atoll(getenv("TB_RAM_DUMP")) : -1;
     if ((long long)g_dbg_frames == ram_dump_at) {
         std::string dir = getenv("TB_SHOT_DIR") ? getenv("TB_SHOT_DIR") : g_base_dir;
-        if (FILE* f = fopen((dir + PATH_SEP "ram.bin").c_str(), "wb")) { fwrite(g_ram, 1, 0x200000, f); fclose(f); }
+        if (FILE* f = fopen((dir + PATH_SEP "ram.bin").c_str(), "wb")) { fwrite(g_ram, 1, RAM_BYTES, f); fclose(f); }
         if (FILE* f = fopen((dir + PATH_SEP "vram.bin").c_str(), "wb")) { fwrite(gpu_vram(), 2, 1024 * 512, f); fclose(f); }
         plog("ram and vram dumped to %s\n", dir.c_str());
     }
@@ -134,14 +134,14 @@ static void ev_vblank(int id) {
     if (trace_from < 0) { trace_from = 0; if (const char* e = getenv("TB_RAM_TRACE")) sscanf(e, "%lld:%lld", &trace_from, &trace_to); }
     if ((long long)g_dbg_frames >= trace_from && (long long)g_dbg_frames <= trace_to) {
         u64 h = 1469598103934665603ull;
-        for (u32 i = 0; i < 0x200000; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
+        for (u32 i = 0; i < RAM_BYTES; i += 8) { u64 w; memcpy(&w, g_ram + i, 8); h = (h ^ w) * 1099511628211ull; }
         plog("vb %llu cycles=%llu ram=%016llX\n", (unsigned long long)g_dbg_frames, (unsigned long long)g_cycles, (unsigned long long)h);
     }
     static const char* poke = getenv("TB_POKE8"); // test harness: "hexaddr=value[@from[-to]];..", RAM bytes forced every vblank (of that range)
     for (const char* p = poke; p && *p; p = strchr(p, ';'), p += p ? 1 : 0) {
         unsigned a = 0, v = 0;
         unsigned long long from = 0, to = ~0ull;
-        if (sscanf(p, "%x=%u@%llu-%llu", &a, &v, &from, &to) >= 2 && g_dbg_frames >= from && g_dbg_frames <= to) g_ram[a & 0x1FFFFF] = (u8)v;
+        if (sscanf(p, "%x=%u@%llu-%llu", &a, &v, &from, &to) >= 2 && g_dbg_frames >= from && g_dbg_frames <= to) g_ram[a & RAM_MASK] = (u8)v;
     }
     if (gpu_tracing()) { // the code the vblank interrupts: usually the game's VSync wait
         static int stacks = 0;
@@ -302,10 +302,10 @@ static void dma_finish(int n) {
     dicr_update();
 }
 
-static inline u32 r32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
+static inline u32 r32(u32 a) { u32 v; memcpy(&v, g_ram + (a & RAM_MASK & ~3u), 4); return v; }
 static inline void w32(u32 a, u32 v) {
-    if ((a & 0x1FFFFC) - g_watch_lo < g_watch_len) watch_hit(a, v, 40);
-    memcpy(g_ram + (a & 0x1FFFFC), &v, 4);
+    if ((a & RAM_MASK & ~3u) - g_watch_lo < g_watch_len) watch_hit(a, v, 40);
+    memcpy(g_ram + (a & RAM_MASK & ~3u), &v, 4);
 }
 
 static void dma_run(int n) {
@@ -313,7 +313,7 @@ static void dma_run(int n) {
     u32 sync = (c.chcr >> 9) & 3;
     bool from_ram = c.chcr & 1;
     int step = (c.chcr & 2) ? -4 : 4;
-    u32 addr = c.madr & 0x1FFFFC;
+    u32 addr = c.madr & RAM_MASK & ~3u;
 
     if (n == 2 && sync == 2) {
         // GPU linked list
@@ -333,8 +333,9 @@ static void dma_run(int n) {
             g_gpu_packet = addr; // frame interpolation matches primitives by the order the game built them
             if (cnt) gpu_dma_write(buf.data(), (int)cnt);
             g_gpu_packet = 0;
-            if (hdr & 0x800000) break;
-            addr = hdr & 0x1FFFFC;
+            // the end: 0xFFFFFF (the console stops at bit 23, which is a RAM address here: 16 MB, rec.h)
+            if ((hdr & 0xFFFFFF) == 0xFFFFFF) break;
+            addr = hdr & RAM_MASK & ~3u;
         }
         g_gpu_skip_draw = false;
         if (views) view_list_end();
@@ -379,18 +380,18 @@ static void dma_run(int n) {
     case 4: { // SPU: a transfer past the top of RAM goes on at its start (RAM addresses wrap), never past g_ram
         u64 left = (u64)words * 4;
         for (u32 at = addr; left;) {
-            const u32 room = 0x200000 - at, n = left < room ? (u32)left : room;
+            const u32 room = RAM_BYTES - at, n = left < room ? (u32)left : room;
             if (from_ram) spu_dma_write(g_ram + at, n);
             else spu_dma_read(g_ram + at, n);
             left -= n;
-            at = (at + n) & 0x1FFFFC;
+            at = (at + n) & RAM_MASK & ~3u;
         }
         addr += words * 4;
         break;
     }
     case 6: // ordering table clear
         for (u32 k = 0; k < words; k++) {
-            w32(addr, k == words - 1 ? 0x00FFFFFF : ((addr - 4) & 0x1FFFFF));
+            w32(addr, k == words - 1 ? 0x00FFFFFF : ((addr - 4) & RAM_MASK));
             addr -= 4;
         }
         break;

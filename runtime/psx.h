@@ -441,7 +441,17 @@ bool netplay_warping();       // a session's first frames: run unseen, unpaced a
 void netplay_log_stats();     // log_level 2, with the speed line: the waits for the other players' inputs
 void netplay_machine_reset(); // during the soft reset: a session starting gets its settings, cards and inputs
 // the waiting room (the game keeps running; everyone in: the game restarts into the session)
-enum LobbyStage { LOBBY_OFF, LOBBY_SEARCHING, LOBBY_CONNECTING, LOBBY_CARDS, LOBBY_WAITING, LOBBY_STARTING, LOBBY_LEAVING, LOBBY_FAILED };
+// online custom levels (cdrom.cpp): the package at a BATTLE SELECT file (0 none), whether this machine has one, its
+// file, and the session's (or, end, all of them again) at the machine reset; the session's at this file
+u64 cd_pack_hash(u32 file);
+bool cd_has_pack(u64 hash);
+bool cd_pack_file(u64 hash, std::vector<u8>& out);
+void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end);
+u32 cd_session_pack_file();
+bool cd_pack_info(u32 file, u32& base, u32& modes, std::string& name);
+
+enum LobbyStage { LOBBY_OFF, LOBBY_SEARCHING, LOBBY_CONNECTING, LOBBY_CARDS, LOBBY_WAITING, LOBBY_STARTING, LOBBY_LEAVING, LOBBY_FAILED,
+                  LOBBY_MAP };   // LOBBY_MAP: a client gets the host's custom level (percent)
 enum LobbySlot { LOBBY_SLOT_EMPTY, LOBBY_SLOT_JOINING, LOBBY_SLOT_IN, LOBBY_SLOT_READY };
 struct LobbyInfo {
     LobbyStage stage = LOBBY_OFF;

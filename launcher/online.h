@@ -43,6 +43,7 @@ struct BattleCatalog {
     bool have = false;
     std::vector<std::vector<std::pair<int, int>>> maps; // by map index: {record type, most players}
     std::vector<std::string> limits, toys;
+    std::vector<std::pair<int, std::string>> custom; // the custom levels' maps (TBPACKS): index, name (UTF-8)
 };
 const BattleCatalog& room_battles();
 int room_link_open();                 // a local port for the game's --control; 0: none

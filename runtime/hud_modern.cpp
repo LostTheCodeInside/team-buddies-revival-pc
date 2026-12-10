@@ -331,7 +331,7 @@ struct Row {
     int colour = -1, health = -1, buddies = -1;
 };
 
-inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80200000u; }
+inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80000000u + RAM_BYTES; }
 u32 links() { return g_six ? 0x8000B000u : ra(0x800BB37Cu); } // per view 12 bytes: view, camera, player (online_view.cpp)
 
 // the team colours (team +0: 0 blue, 1 brown, 2 green, 3 grey, 4 orange, 5 pink, 6 purple, 7 red, 8 yellow), as the

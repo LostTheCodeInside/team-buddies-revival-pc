@@ -206,7 +206,7 @@ struct MapVariant {
 const u16 HILL_LEVEL = 0x1;   // Battle Hill (CFG +16)
 
 const MapVariant* variant() {
-    if (mem_read16(CFG + 18) != 1 || extra_on()) return nullptr;   // Four Fords is level 8 too
+    if (mem_read16(CFG + 18) != 1 || extra_on() || pack_on()) return nullptr;   // Four Fords, custom levels: their base map's level too
     const u16 level = mem_read16(CFG + 16);
     // asked while the level loads, before six_hill_level: from the session and the match setup, as it does
     const int nt = mem_read16(CFG + 4);
@@ -1141,16 +1141,28 @@ u32 six_zone_team(u32 t) { return capture() && t >= 6 && t < 8 ? t - 2 : t; }
 // make 3 or 4 teams). Otherwise (offline, or a session of 2) it says two again,
 // should the file in RAM still be the one a 3-6 player session changed.
 void six_menu_maps() {
-    const u32 a = mem_read32(ra(0x800CDBB4u)) & 0x1FFFFF, t = 0x80000000u | a;
-    if (!a || a >= 0x1FF000) return;
+    const u32 a = mem_read32(ra(0x800CDBB4u)) & RAM_MASK, t = 0x80000000u | a;
+    if (!a || a >= RAM_BYTES - 0x1000) return;
     const bool open = g_six || s_hill || (s_small && online_bots());   // online, 3 to 6 players, or computer teams
     const u32 n = mem_read16(t + 4), first = mem_read16(t + 6), from = open ? 2 : 4, to = open ? 4 : 2;
     for (u32 k = 0; k < n && k < 8; k++) {
         const u32 r = t + (first + k) * 4;
-        if (r >= ra(0x801FFFFCu) || mem_read8(r) != from || mem_read8(r + 1) != 1 || mem_read16(r + 2) != 1) continue;
+        if (r >= 0x80000000u + RAM_BYTES - 4 || mem_read8(r) != from || mem_read8(r + 1) != 1 || mem_read16(r + 2) != 1) continue;
         mem_write8(r, to);
         plog(open ? "six: Battle Hill is open for the session's players\n" : "six: Battle Hill is for two players again\n");
     }
+}
+
+// ENG 8006D3C8, before a placed unit (PLD block 6) gets its place: is a pool full, the list of units or the placed
+// units' (NPC_UNITS, rec.h)? Each list: u32 places, u32 in use. Then the unit is left out, as the game does no check.
+bool unit_pools_full() {
+    const u32 lists[2] = {UNITS, UNITS + 0x18};
+    for (u32 l : lists)
+        if (mem_read32(l + 4) >= mem_read32(l)) {
+            plog("level: a placed unit is left out, %s is full (%u places)\n", l == UNITS ? "the list of units" : "the placed units' pool", mem_read32(l));
+            return true;
+        }
+    return false;
 }
 
 // ENG 800713C4, a buddy from a crate: is there room for one more in team t? (If not the game does what it does for a team

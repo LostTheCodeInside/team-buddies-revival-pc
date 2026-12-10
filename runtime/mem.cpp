@@ -12,13 +12,13 @@ static u32 cache_ctrl;
 static u8 s_exp2[0x80];
 
 void mem_init() {
-    g_ram = (u8*)calloc(1, 2 * 1024 * 1024);
+    g_ram = (u8*)calloc(1, RAM_BYTES);
     mem_reset();
 }
 
 // power-on state (also the soft reset that starts an online session)
 void mem_reset() {
-    memset(g_ram, 0, 2 * 1024 * 1024);
+    memset(g_ram, 0, RAM_BYTES);
     memset(g_scratch, 0, sizeof g_scratch);
     memcpy(memctrl, k_memctrl, sizeof memctrl);
     ram_size = 0x00000B88;

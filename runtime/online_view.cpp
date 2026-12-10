@@ -78,11 +78,11 @@ const u32 UNIT_MARK_2P = ra(0x8008960Cu), UNIT_MARK_3P = ra(0x80089D0Cu); // whe
 const u32 TEAMS = ra(0x800BAC58u), TEAM_SIZE = 228, PLAYER_TEAMS = ra(0x800BDFBCu), NOW = ra(0x800BDF9Cu);
 const int RADAR_X = 70, RADAR_Y = 25, RADAR_W = 128, RADAR_H = 64; // online: the 2-player circle's box
 
-inline u32 rd32(u32 a) { u32 v; memcpy(&v, g_ram + (a & 0x1FFFFC), 4); return v; }
-inline u32 rd16(u32 a) { u16 v; memcpy(&v, g_ram + (a & 0x1FFFFE), 2); return v; }
+inline u32 rd32(u32 a) { u32 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~3u)), 4); return v; }
+inline u32 rd16(u32 a) { u16 v; memcpy(&v, g_ram + (a & (RAM_MASK & ~1u)), 2); return v; }
 
-u32 prim_pos() { return rd32(rd32(DRAW_BUF)) & 0x1FFFFF; }
-inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80200000u; }
+u32 prim_pos() { return rd32(rd32(DRAW_BUF)) & RAM_MASK; }
+inline bool in_ram(u32 a) { return a >= 0x80000000u && a < 0x80000000u + RAM_BYTES; }
 
 // this machine's player's team: the view's player (+8), the unit it steers (+0), its team (+792); 0 if none
 u32 local_team() {
@@ -109,7 +109,7 @@ inline u32 moved(u32 xy, int dx, int dy) {
 
 // One letter of a text line at height y: a 5-word packet (texture page + sprite), 24 bytes with its tag.
 bool letter_at(u32 a, int y) {
-    return a >= 0x18 && a < 0x1FFFE0 && rd32(a) >> 24 == 5 && rd32(a + 4) >> 24 == 0xE1 && rd32(a + 8) >> 26 == 0x19 &&
+    return a >= 0x18 && a < RAM_BYTES - 0x20 && rd32(a) >> 24 == 5 && rd32(a + 4) >> 24 == 0xE1 && rd32(a + 8) >> 26 == 0x19 &&
            (s16)(rd32(a + 12) >> 16) == y;
 }
 
@@ -149,7 +149,7 @@ bool hud_uv(u32 cu) {
 
 // Is the packet after the one at a a radar mark (texture page + sprite)?
 bool mark_follows(u32 a) {
-    const u32 nx = rd32(a) & 0x1FFFFC;
+    const u32 nx = rd32(a) & (RAM_MASK & ~3u);
     return rd32(nx) >> 24 >= 5 && rd32(nx + 4) >> 24 == 0xE1 && ((rd32(nx + 8) >> 24) & ~2u) == 0x64 && hud_uv(rd32(nx + 16));
 }
 
@@ -273,7 +273,7 @@ int s_icons;
 Box s_cap;            // the capsule of this list (as the game put it)
 bool s_cap_on;
 
-inline const u8* glyph(u32 table, int g) { return g_ram + (table & 0x1FFFFF) + g * 8; }
+inline const u8* glyph(u32 table, int g) { return g_ram + (table & RAM_MASK) + g * 8; }
 
 // Are both digit tables there? (small: 10 high on line 22; big: 18 high)
 bool digits_ok() {
@@ -300,7 +300,7 @@ int small_digit(const u32* w, u32 n, u32& o) {
 struct Digit { int x, w, g; };
 int digits_left(u32 addr, int x, int y, Digit* d, int max) {
     int k = 0;
-    for (u32 p = rd32(addr) & 0x1FFFFC; k < max && p >= 8 && p < 0x1FFFE0; p = rd32(p) & 0x1FFFFC) {
+    for (u32 p = rd32(addr) & (RAM_MASK & ~3u); k < max && p >= 8 && p < RAM_BYTES - 0x20; p = rd32(p) & (RAM_MASK & ~3u)) {
         u32 q[5], o;
         const u32 n = std::min<u32>(rd32(p) >> 24, 5);
         for (u32 i = 0; i < n; i++) q[i] = rd32(p + 4 + i * 4);
@@ -459,7 +459,7 @@ void view_match_step() {
     // six players without a session (six.cpp's test harness): one view on screen as online
     const bool test = g_six && six_match_step() && !netplay_active();
     if (netplay_active() || netplay_ghosts() || test) {
-        if (rd32(CFG + 8) != 0) { u32 zero = 0; memcpy(g_ram + ((CFG + 8) & 0x1FFFFC), &zero, 4); }
+        if (rd32(CFG + 8) != 0) { u32 zero = 0; memcpy(g_ram + ((CFG + 8) & (RAM_MASK & ~3u)), &zero, 4); }
         g_view_filter = true;
     } else if (g_view_filter && (rd32(CFG + 8) != 0 || rd16(CFG) < 2)) {
         // a session that ended in mid-match keeps the full-screen picture until that match is over
@@ -524,7 +524,7 @@ bool view_list_begin() {
         same = rd32(v) == rd32(v0) && rd32(v + 4) == rd32(v0 + 4);
     }
     if (!same) { s_ranges = 0; return false; }
-    s_first = 0x200000;
+    s_first = RAM_BYTES;
     for (int i = 0; i < s_ranges; i++) s_first = s_range[i].lo < s_first ? s_range[i].lo : s_first;
     // the timer: top centre with one player, moved down to the split line with more
     const int h = (int)rd16(SCREEN_H), players = (int)rd16(CFG + 2);
@@ -580,7 +580,7 @@ void view_list_end() {
 // online_menu.cpp, the frame's list about to go out: another player's dialog lies there. Only what goes to the GPU
 // changes, so the machines' memory stays the same.
 void view_menu_hide(u32 lo, u32 hi) {
-    if (hi > lo && s_menus < (int)(sizeof s_menu / sizeof s_menu[0])) s_menu[s_menus++] = {lo & 0x1FFFFF, hi & 0x1FFFFF};
+    if (hi > lo && s_menus < (int)(sizeof s_menu / sizeof s_menu[0])) s_menu[s_menus++] = {lo & RAM_MASK, hi & RAM_MASK};
 }
 
 // online_menu.cpp, every DrawOTag of the flip before that frame's dialogs: spans of a list that never went out

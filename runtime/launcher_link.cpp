@@ -62,11 +62,11 @@ const int MAPS_MOST = 48;             // the game's 46 and the port's two extra 
 
 std::string game_word(u32 off) {
     const u32 t = mem_read32(STRINGS);
-    if ((t & 0x1FFFFF) == 0 || (t & 0x1FFFFF) >= 0x1FF000) return "";
-    const u32 a = mem_read32(t + off) & 0x1FFFFF;
+    if ((t & RAM_MASK) == 0 || (t & RAM_MASK) >= RAM_BYTES - 0x1000) return "";
+    const u32 a = mem_read32(t + off) & RAM_MASK;
     std::string s;
     for (u32 i = 0; a && i < 24; i++) {
-        const u8 ch = g_ram[(a + i) & 0x1FFFFF];
+        const u8 ch = g_ram[(a + i) & RAM_MASK];
         if (!ch) break;
         if (ch == ' ' || ch == '\n') s += '_';                     // a space, or the line break of a two-line word
         else if (ch >= 32 && ch < 127 && ch != '|') s += (char)ch; // the rest (control bytes, accents) left out
@@ -76,13 +76,13 @@ std::string game_word(u32 off) {
 
 // BATTLE SELECT's maps and the rows' words, if the menus have them in memory
 std::string maps_lines() {
-    const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
-    if (!a || a >= 0x1FF000) return "";
+    const u32 a = mem_read32(MAP_FILE) & RAM_MASK;
+    if (!a || a >= RAM_BYTES - 0x1000) return "";
     const u32 t = 0x80000000u | a;
     std::string m = "TBMAPS 1 ";
     for (int k = 0; k < MAPS_MOST; k++) {
         const u32 n = mem_read16(t + 4 + 4 * k), first = mem_read16(t + 6 + 4 * k);
-        if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) continue;
+        if (n == 0 || n > 8 || (a + (first + n) * 4) >= RAM_BYTES - 0x1000) continue;
         std::string recs;
         for (u32 r = 0; r < n; r++) {
             const u32 at = t + (first + r) * 4;
@@ -90,11 +90,32 @@ std::string maps_lines() {
         }
         m += std::to_string(k) + ":" + recs + ";";
     }
+    // the custom levels (cdrom.cpp): their base map's records of the types they offer, and their names
+    std::string names = "TBPACKS 1 ";
+    for (u32 f = cd_session_pack_file();; f++) {
+        u32 base, modes;
+        std::string name;
+        if (!cd_pack_info(f, base, modes, name) || f >= 64) break;
+        const u32 n = mem_read16(t + 4 + 4 * base), first = mem_read16(t + 6 + 4 * base);
+        if (n == 0 || n > 8 || (a + (first + n) * 4) >= RAM_BYTES - 0x1000) continue;
+        static const u32 kBit[5] = {0, 1, 8, 4, 2};   // record type -> tbmap::Mode bit (DM, Capture, Domination, Bomb Ball)
+        std::string recs;
+        for (u32 r = 0; r < n; r++) {
+            const u32 at = t + (first + r) * 4, type = mem_read8(at + 1);
+            if (modes && (type >= 5 || !(modes & kBit[type]))) continue;
+            recs += (recs.empty() ? "" : ",") + std::to_string(type) + "/" + std::to_string(mem_read8(at));
+        }
+        if (recs.empty()) continue;
+        m += std::to_string(f) + ":" + recs + ";";
+        std::string w;
+        for (char ch : name) w += ch == ' ' || ch == '|' || ch == '\n' ? '_' : ch;
+        names += std::to_string(f) + "=" + w + "|";
+    }
     std::string w = "TBTEXT 1 limits=";
     for (int i = 0; i < 5; i++) w += (i ? "|" : "") + game_word(TXT_LIMITS + 4 * i);
     w += " toys=";
     for (int i = 0; i < 25; i++) w += (i ? "|" : "") + game_word(TXT_TOYS + 4 * i);
-    return m + "\n" + w;
+    return m + "\n" + w + "\n" + names;
 }
 
 } // namespace
@@ -108,10 +129,10 @@ bool launcher_battle_fits(const BattleSetup& b, int players) {
     static const int k_record_type[4] = {1, 4, 3, 2};
     if (!b.on || b.type > 3 || b.map >= MAPS_MOST) return true;
     if (b.map == 0 && b.type == 0 && players >= 2 && players <= 6) return true; // Battle Hill's Death Match
-    const u32 a = mem_read32(MAP_FILE) & 0x1FFFFF;
-    if (!a || a >= 0x1FF000) return true;
+    const u32 a = mem_read32(MAP_FILE) & RAM_MASK;
+    if (!a || a >= RAM_BYTES - 0x1000) return true;
     const u32 t = 0x80000000u | a, n = mem_read16(t + 4 + 4 * b.map), first = mem_read16(t + 6 + 4 * b.map);
-    if (n == 0 || n > 8 || (a + (first + n) * 4) >= 0x1FF000) return true; // not the table (yet): as picked
+    if (n == 0 || n > 8 || (a + (first + n) * 4) >= RAM_BYTES - 0x1000) return true; // not the table (yet): as picked
     const int want = (std::min)(players, 4), type = k_record_type[b.type];
     const bool exact = b.map == 34 || b.map == 42 || b.map == 43 || b.map == 44;
     for (u32 r = 0; r < n; r++) {
@@ -165,7 +186,7 @@ void command(const std::string& c) {
     else if (c == "battle off") netplay_set_battle(BattleSetup{});
     else if (c.compare(0, 7, "battle ") == 0) {
         int t = 0, m = 0, l = 1, y = 0;
-        if (sscanf(c.c_str() + 7, "%d %d %d %d", &t, &m, &l, &y) == 4 && t >= 0 && t < 4 && m >= 0 && m < MAPS_MOST &&
+        if (sscanf(c.c_str() + 7, "%d %d %d %d", &t, &m, &l, &y) == 4 && t >= 0 && t < 4 && m >= 0 && m < 64 &&   // 48 on: custom levels
             l >= 0 && l < 5 && y >= 0 && y < 25)
             netplay_set_battle(BattleSetup{1, (u8)t, (u8)m, (u8)l, (u8)y});
     } else if (c.compare(0, 6, "rules ") == 0) {
@@ -227,10 +248,11 @@ void launcher_link_tick() {
     if (!netplay_active() && t - s_maps_ms >= 2000) { // the battles, for the launcher's choice
         s_maps_ms = t;
         const std::string ml = maps_lines();
-        if (!ml.empty()) {
-            const size_t nl = ml.find('\n');
-            sendto(s_sock, ml.data(), (int)nl, 0, (const sockaddr*)&s_to, sizeof s_to);
-            sendto(s_sock, ml.data() + nl + 1, (int)(ml.size() - nl - 1), 0, (const sockaddr*)&s_to, sizeof s_to);
+        for (size_t at = 0; at < ml.size();) { // one datagram a line: TBMAPS, TBTEXT, TBPACKS
+            size_t nl = ml.find('\n', at);
+            if (nl == std::string::npos) nl = ml.size();
+            sendto(s_sock, ml.data() + at, (int)(nl - at), 0, (const sockaddr*)&s_to, sizeof s_to);
+            at = nl + 1;
         }
     }
     const std::string s = state_line();

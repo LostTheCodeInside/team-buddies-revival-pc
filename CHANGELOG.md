@@ -11,10 +11,18 @@
 - Online nicknames, shown with each player's ping.
 - Online: a player list in battle (modern HUD) with every player's team colour, nickname and ping.
 - Online: the host picks the radar (map and bases, everything, or off) and whether the others' health shows.
+- Custom levels: .tbmap files in the maps folder are more maps in BATTLE SELECT (docs/CUSTOM_LEVELS.md).
+- 16 MB of emulated RAM, for bigger levels.
+- Maps page in the launcher: add, remove and list custom levels.
+- Online on custom levels: the host sends its level to players who lack it.
+- Texture packs: PNGs drawn in place of the game's textures, from textures/ or a .tbmap (hardware renderer).
+- Levels can place up to 24 humans and mechs and 64 units.
 
 ### Changed
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
 - The game opens straight at the main menu, without the logos and intro movies.
+- Online: the disc's levels are part of the disc check, so edited discs don't meet the original.
+- Loads are quicker: the drive reads the game's data 8 times as fast (PROTO 24).
 
 ## 0.11.0 - 2026-12-08
 

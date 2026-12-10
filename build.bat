@@ -68,7 +68,7 @@ echo === building launcher
 if not exist "%ROOT%build\launcher" mkdir "%ROOT%build\launcher"
 rem objects of renamed or removed sources would be linked in too
 del /q "%ROOT%build\launcher\*.obj" 2>nul
-cl %CFLAGS% /I"%ROOT%third_party\SDL3\include" /MP /c "%ROOT%launcher\*.cpp" "%ROOT%runtime\settings.cpp" /Fo"%ROOT%build\launcher\\" || exit /b 1
+cl %CFLAGS% /I"%ROOT%third_party\SDL3\include" /MP /c "%ROOT%launcher\*.cpp" "%ROOT%runtime\settings.cpp" "%ROOT%runtime\tbmap.cpp" /Fo"%ROOT%build\launcher\\" || exit /b 1
 rc /nologo /fo "%ROOT%build\launcher\launcher.res" "%ROOT%launcher\launcher.rc" || exit /b 1
 link /nologo /DEBUG /PDBALTPATH:%%_PDB%% /OUT:"%ROOT%build\TeamBuddiesLauncher.exe" /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "%ROOT%build\launcher\*.obj" "%ROOT%build\launcher\launcher.res" "%ROOT%third_party\SDL3\lib\x64\SDL3.lib" user32.lib gdi32.lib || exit /b 1
 xcopy /d /y /q "%ROOT%third_party\SDL3\lib\x64\SDL3.dll" "%ROOT%build\" >nul || exit /b 1
