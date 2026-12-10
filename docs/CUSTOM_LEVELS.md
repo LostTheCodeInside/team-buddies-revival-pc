@@ -7,6 +7,9 @@ its own.
 
 ## What is in one
 
+The full reference of the format (every check, the BIND layout, the texture hash, how the game and online play use a
+package) is [TBMAP_FORMAT.md](TBMAP_FORMAT.md); in short:
+
 A zip file (stored or deflated) with:
 
 | File | What it is |
@@ -46,6 +49,31 @@ a package over either limit is not used (by the game, the launcher, or a player 
 
 The launcher's **Maps** page lists them, adds one from a file (a package with the same `id` is replaced: an update)
 and removes them. The level editor's **Export .tbmap** button makes one from the level you edit.
+
+## The level editor in the launcher
+
+The **Editor** page runs the level editor (github.com/mattiadelfranco/teambuddies-level-editor) in the browser,
+nothing to install (`launcher/app.cpp`, `ed_*`):
+
+1. The first Open downloads the editor's latest release for this system (`teambuddies-editor-<version>-<system>.zip`,
+   checked against its `SHA256SUMS.txt`, which must carry a valid `SHA256SUMS.txt.sig` by the editor's key
+   (`launcher/editor_key.inc`, made and used by `tools/sign_editor.sh`); `editor_latest` / `editor_download` in `update.cpp` and
+   `linux/update_linux.cpp`): the editor and a Python of its own with numpy and Pillow, unpacked into `leveleditor/`
+   next to the launcher (`editor/`, `python/`). A newer release shows an Update button.
+2. The game copies the disc's files the editor reads (`--editor-data <dir>`, `runtime/cdrom.cpp`: BUDDIES.DAT and the
+   code files, no mkpsxiso) into `leveleditor/data/<disc code>/`, and the editor's `prepare.py` unpacks the levels and
+   draws their terrain (the first time: a minute).
+3. `editor_server.py` starts on 127.0.0.1 (port 8790, or the next free one) with `TB_EDITOR_DATA` (that folder) and
+   `TB_PORT_MAPS` (the `maps` folder): Export .tbmap writes there, replacing the same package. It stops with the
+   launcher, or with Stop. It answers only this machine's page: the `Host` header must be `127.0.0.1` or `localhost`
+   at its port, and each request carries a token the launcher makes at every start (`TB_EDITOR_TOKEN`), given once in
+   the address it opens (`?token=`) and then kept by the browser in an HttpOnly, SameSite=Strict cookie.
+
+**Edit** next to a custom level on the Maps page runs `tb_tbmap.py --import` on it: its level becomes the editor's edit
+of its base map (an edit of that map from another package is kept in `mods-kept/`), the browser opens on it, and the
+next export keeps its id, so it replaces the same package. The editor knows the European disc's numbering: the page
+asks for SCES-02986. `TB_EDITOR_TEST=open|<file.tbmap>` runs the page's Open or a map's Edit at start for tests (the
+address goes to `TB_UPDATE_LOG` instead of the browser).
 
 **Solo vs computer** (the Online page) and a level's own **Play** (the Maps page) open the waiting room alone, with
 computer teams (`--solo`, `runtime/launcher_link.cpp`); its Start plays the battle picked there through `--battle-now map=<BATTLE SELECT map, or a custom level's id> type=<0-3|auto> cpus=<1-3|auto>

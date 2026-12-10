@@ -32,5 +32,13 @@ bool update_cleanup(const std::wstring& dir);
 // the release page, for installing by hand
 std::wstring update_release_page();
 
+// The level editor (the launcher's Editor page), from its own releases (upd::kEditorRepo): one zip per system,
+// teambuddies-editor-<version>-<system>.zip, with the editor and a Python of its own, and SHA256SUMS.txt.
+// editor_latest: the latest release's tag ("" none). editor_download: that tag's zip for this system to path,
+// hashed as it arrives and kept only when the release's SHA256SUMS.txt carries a valid SHA256SUMS.txt.sig by the
+// editor's key (editor_key.inc, tools/sign_editor.sh) and lists that hash; false with the reason in err.
+bool editor_latest(std::wstring& tag, std::wstring& err);
+bool editor_download(const std::wstring& tag, const std::wstring& path, UpdateProgress& progress, std::wstring& err);
+
 // test harness (TB_UPDATE_LOG=<file>): one line per step
 void update_log(const wchar_t* fmt, ...);

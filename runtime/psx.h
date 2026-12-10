@@ -406,9 +406,10 @@ struct BattleSetup { u8 on = 0, type = 0, map = 0, limit = 1, toys = 0; };
 struct QuickBattle { bool on = false; int map = 0, type = -1, cpus = -1, limit = 1, toys = 0; std::string map_id; };
 extern QuickBattle g_quick;
 bool quick_battle_args(int argc, char** argv); // true when the command line asks for one (g_quick set)
-int cd_pack_file_by_id(const std::string& id);
+int cd_pack_file_by_id(const std::string& id);   // BATTLE SELECT's file of the custom level with this id, -1 none
 std::string cd_pack_id(u32 file);              // the custom level's id at a BATTLE SELECT file, "" none
-int cd_map_pictures(const std::string& dir);   // --map-pictures: each map from above, as PNGs   // BATTLE SELECT's file of the custom level with this id, -1 none
+int cd_map_pictures(const std::string& dir);    // --map-pictures: each map from above, as PNGs
+int cd_editor_data(const std::string& dir);     // --editor-data: the disc's files the level editor reads
 void netplay_set_battle(const BattleSetup& b); // this machine's choice for a room it hosts (before START)
 BattleSetup netplay_battle();                  // the session's
 // the host's rules for an online match, the same on every machine (they come with START): radar 0 = none, 1 = the map
