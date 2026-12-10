@@ -1386,8 +1386,8 @@ bool host_session(int port, int forced_delay, u64 disc) {
         }
         if (!lobby_wait(10)) { bye_all(); return false; }
     }
-    // a room made through the server: if the host chose it (MatchRules.referee, online_referee in the ini; off by
-    // default: every frame waits for the server, and a player about 300 ms from it is dropped) the server is asked to
+    // a room made through the server: if the host chose it (MatchRules.referee, online_referee in the ini; on by
+    // default; with it every frame waits for the server, and a player about 300 ms from it is dropped) the server is asked to
     // be the input referee (3 questions over 600 ms; a server without one does not answer: the lockstep as before).
     // TB_NET_REF=1 / 0 (tests): always / never asked
     const char* ref_env = getenv("TB_NET_REF");
