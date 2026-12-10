@@ -356,6 +356,13 @@ struct SdlGpuRenderer : HwRenderer {
 
     // reconstruct letter g into the atlas cell at x, y (w x h pixels) on the GPU
     void glyph_draw(const HdGlyph& g, int x, int y, int w, int h) override {
+        static std::vector<u32> cell; // font = pixel: the cell made on the CPU instead
+        cell.resize((size_t)w * h);
+        if (hd_text_pixel(g, cell.data(), w, h)) {
+            const int rows = std::max(1, (int)(RING / 2 / ((Uint32)w * 4))); // in pieces that fit the upload ring
+            for (int r = 0; r < h; r += rows) upload(glyph_tex, x, y + r, w, std::min(rows, h - r), cell.data() + (size_t)r * w, w, 4);
+            return;
+        }
         u8 src[GLYPH_SRC_W * GLYPH_SRC_H * 4];
         int fw, fh;
         hd_text_source(g, src, GLYPH_SRC_W, fw, fh);

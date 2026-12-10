@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
+- HUD size setting: the battle HUD shrinks towards its corners.
+- Pixel font for the game's letters (optional, Pixel Operator, CC0).
+
+### Changed
+- A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
+
 ## 0.11.0 - 2026-12-08
 
 ### Added

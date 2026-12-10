@@ -157,6 +157,7 @@ struct GpuDrawState {
     u8 icon_u = 0, icon_v = 0, icon_w = 0, icon_h = 0; // texel rectangle the glyph replaces
     s16 glyph = -1;        // >= 0: a letter of the game's fonts, drawn from its HD reconstruction (hd_text.cpp)
     float w2k = 1.f, w2c = 0.f; // widescreen 2D (gpu.cpp): a HUD primitive's x drawn at w2c + (x - w2c) * w2k
+    float w2ky = 1.f, w2cy = 0.f; // and its y at w2cy + (y - w2cy) * w2ky (hud_scale: smaller, towards its corner)
 };
 enum PrimFlags { PF_TEXTURED = 1, PF_SEMI = 2, PF_RAW = 4, PF_GOURAUD = 8 };
 struct VertexF {             // sub-pixel position, for in-between frames
@@ -301,6 +302,25 @@ void platform_restart_shown();        // ...up to the ONLINE screen (online_menu
 bool platform_restart_hidden();       // such a restart is under way (gpu.cpp: the window keeps its last picture)
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
+// hud_style = modern (hud_modern.cpp): a 2D primitive of a HUD group, as gpu.cpp's widescreen 2D pass holds it
+struct HudPrim {
+    GpuDrawState ds;
+    int flags;
+    bool rect;              // a sprite (else a polygon)
+    int x0, y0, x1, y1;     // screen bounds, VRAM pixels, inclusive
+    int u0, v0, tw, th;     // the texels it covers
+};
+bool hud_modern_on();
+// a HUD group of the frame (drawing area x, y, w, h; the display's width): true = it is the health, the ammo or the
+// timer, now drawn by hud_modern.cpp (the caller leaves its primitives out); with hud_style = original it only notes
+// that the battle HUD is there (hud_battle)
+bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
+// the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
+// gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it
+bool hud_modern_margin(int area_w, int area_h, float& mx, float& my);
+// the last frame shown had the battle HUD (health or ammo): hud_scale and the margins apply only then, not to menus
+bool hud_battle();
+void hud_modern_frame();              // a frame was shown: what its HUD groups said becomes what is drawn
 void fps_game_frame();                // the game flipped to a new frame (FPS counter)
 extern Renderer* g_renderer;
 extern std::string g_base_dir;
@@ -322,6 +342,12 @@ int icon_slot(InputDevice dev, IconId id);    // atlas slot, -1 = keep the game'
 u16 icon_sample_555(int slot, int u, int v, int w, int h);
 void icons_apply(GpuDrawState& ds, int u0, int v0, int w, int h); // sets ds.icon when the texels are a prompt
 // ------------------------------------------------------------------ HD text (hd_text.cpp)
+// Pixel Operator Bold (hd_text.cpp, pixel_font.inc, licenses/PixelOperator.txt): a glyph's rows of bits (bit 0 the
+// leftmost pixel); row PIXEL_TOP is the baseline row (capitals and digits are PIXEL_CAP rows tall, up to it), the two
+// rows after it hang below
+const int PIXEL_TOP = 12, PIXEL_ROWS = PIXEL_TOP + 3, PIXEL_CAP = 9;
+struct PixelGlyph { u8 code, w; u16 rows[PIXEL_ROWS]; };
+const PixelGlyph* pixel_glyph(u8 code); // nullptr: the font has no such letter
 const int HD_TEXT_K = 12;   // reconstruction pixels per texel
 const int HD_TEXT_PAD = 1;  // texels of border around a letter's reconstruction
 const int HD_TEXT_MAX_W = 32, HD_TEXT_MAX_H = 24; // largest letter sprite, texels
@@ -329,6 +355,13 @@ struct HdGlyph {
     u8 w, h;                // texels
     u8 lo, hi;              // palette entries of the dark rim (coverage 0) and of the letter (coverage 1)
     u8 style;               // 0 anti-aliased letter (an even rim is drawn), 1 / 2 drawn outline 1 / 2 texels wide (kept)
+    u8 code = 0;            // the character (glyph_hashes.inc), 0: not known
+    u8 font = 0;            // the game's font, 0-6: A B C D E H I
+    // font = pixel: the letter is drawn as its Pixel Operator Bold glyph (hd_text_pixel) in a sprite of its own, vw x vh
+    // texels (0: the game's letter), whose font pixels are vp quarter texels tall and vp * vsq wide (vsq 2 in 640-wide
+    // modes, where a texel is half as wide as tall); its baseline row ends PIXEL_TOP + 2 font pixels below the sprite's top
+    u8 vw = 0, vh = 0, vp = 0, vsq = 0;
+    u8 vadv = 0;            // the font's advance, font pixels (spacing included)
     u8 fill, f0, f1;        // fill = 1: a gradient letter (font E) whose inside is drawn from palette entries f0..f1
     std::vector<u8> idx;    // w*h palette indices
     u16 pal[16];
@@ -338,6 +371,10 @@ void hd_text_vram_changed();
 const HdGlyph* hd_text_glyph(int id);
 // input of the GPU reconstruction: fw x fh pairs (opacity, coverage 0 rim .. 255 letter), rows pitch pairs apart
 void hd_text_source(const HdGlyph& g, u8* rgba, int pitch, int& fw, int& fh);
+// font = pixel: the letter's atlas cell (cw x ch pixels, as ps_glyph writes it) in Pixel Operator Bold; false = no such letter
+bool hd_text_pixel(const HdGlyph& g, u32* rgba, int cw, int ch);
+// font = pixel: the width of a space in a line of font f's letters, font pixels
+const int PIXEL_SPACE = 4;
 bool gamepad_init();
 void gamepad_shutdown();
 int gamepad_poll(int first_player); // returns the InputDevice family used this frame, or -1

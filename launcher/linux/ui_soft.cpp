@@ -631,6 +631,30 @@ void icon(wchar_t g, Rc r, u32 c, Font f) {
     draw_run(v, 0, 1, r.x + (r.w - em) / 2, r.y + (r.h - em) / 2 + em, c, s_clip);
 }
 
+void image(const Picture& p, Rc r, float radius) {
+    if (p.w <= 0 || p.h <= 0 || p.rgba.size() < (size_t)p.w * p.h) return;
+    const float s = s_cv.scale, x0 = r.x * s, y0 = r.y * s, x1 = (r.x + r.w) * s, y1 = (r.y + r.h) * s, rad = radius * s;
+    const int ix0 = std::max(s_clip.x0, (int)std::floor(x0)), ix1 = std::min(s_clip.x1, (int)std::ceil(x1));
+    const int iy0 = std::max(s_clip.y0, (int)std::floor(y0)), iy1 = std::min(s_clip.y1, (int)std::ceil(y1));
+    for (int y = iy0; y < iy1; y++) {
+        const float py = y + 0.5f;
+        const int sy = std::clamp((int)((py - y0) / (y1 - y0) * p.h), 0, p.h - 1);
+        uint32_t* row = s_cv.px + (size_t)y * s_cv.w;
+        for (int x = ix0; x < ix1; x++) {
+            const float px = x + 0.5f;
+            float cov = 1;
+            if (rad > 0) { // outside the rounded corners: none, with an anti-aliased edge
+                const float dx = std::max({x0 + rad - px, px - (x1 - rad), 0.0f}), dy = std::max({y0 + rad - py, py - (y1 - rad), 0.0f});
+                cov = std::clamp(rad - std::sqrt(dx * dx + dy * dy) + 0.5f, 0.0f, 1.0f);
+            }
+            const int sx = std::clamp((int)((px - x0) / (x1 - x0) * p.w), 0, p.w - 1);
+            const u32 c = p.rgba[(size_t)sy * p.w + sx];
+            const u32 argb = (c & 0xFF00FF00u) | (c & 255) << 16 | (c >> 16 & 255);
+            blend(row[x], argb, (int)((c >> 24) * cov + 0.5f));
+        }
+    }
+}
+
 float text_width(const std::wstring& s, Font f) { return run_width(shape(s, f)); }
 
 float text_height(const std::wstring& s, Font f, float width) { return wrap_lines(s, f, width).size() * kSpec[f].size * kLine; }
