@@ -43,6 +43,10 @@ constexpr u32 PORT_RAM = 0x80000000u + RAM_BYTES - 0x100000;
 const u32 NPC_UNITS = PORT_RAM, NPC_PLACES = 24;
 // BATTLE SELECT's map table with the custom levels' own battles (cdrom.cpp maps_table): 16 KB after the units
 const u32 MAPS_TABLE = PORT_RAM + 0x10000, MAPS_TABLE_BYTES = 0x4000;
+// LEVELS.BIN (every map's settings, the crate zones' among them) with a custom level's own crate zone rows (cdrom.cpp
+// zones_levels): 64 KB after the map table
+const u32 LEVELS_COPY = PORT_RAM + 0x20000, LEVELS_COPY_BYTES = 0x10000;
+void zones_levels(CPU* c);   // USA ENG 8006DDC8 (a0 the map's record, a1 LEVELS.BIN): a custom level's own crate zones
 bool unit_pools_full();   // ENG 8006D3C8: no place for one more placed unit (it is left out, as when a pool is full)
 extern u8* g_ram;
 extern u8 g_scratch[1024]; // data cache used as scratchpad

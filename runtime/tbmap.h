@@ -14,6 +14,7 @@
 // Any other file is kept for later formats and the launcher (preview.png ...) and ignored here.
 // No code from a package ever runs: it is data the game reads as one of its own levels.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -24,6 +25,7 @@ namespace tbmap {
 typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
+typedef int32_t s32;
 
 const int FORMAT = 2;                       // the newest manifest format this build reads (docs/TBMAP_FORMAT.md)
 const u32 MAX_LEVEL_BYTES = 8u << 20;       // a level's BIND, at most (main RAM is 16 MB, rec.h)
@@ -53,6 +55,10 @@ struct Map {
     u32 modes = 0;             // Mode bits asked for (0: all the base map has); with battles, theirs
     std::vector<Battle> battles;   // format 2: the battles offered (empty: the base map's)
     std::vector<std::pair<int, int>> crates;   // format 2: the 6 crates' toys (normal, mega), 0-179 (TOYS.BIN); empty: the game's
+    // format 2: the crate zones' settings, a row per zone in PLD block 3's order: [init0, init1, start0, start1, end0,
+    // end1, rate0, rate1, max0, max1] (stream 0 normal crates, 1 mega; game ticks); has_zones false: the base map's
+    std::vector<std::array<s32, 10>> zones;
+    bool has_zones = false;
     std::vector<std::pair<u32, std::vector<u8>>> rules;          // format 2: rules/<type>.bin, a mission script per Mode
     std::vector<std::pair<std::string, std::vector<u8>>> units;  // format 2: units/ST*.BIN, unit stats by file name
     std::vector<u32> loading;  // format 2: loading.png's pixels (RGBA8), loading_w x loading_h; empty none
