@@ -612,7 +612,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             ok = row.kind == Json::ARR && row.arr.size() == 10;
             std::array<s32, 10> r{};
             for (size_t k = 0; ok && k < 10; k++) {
-                ok = row.arr[k].kind == Json::NUM && row.arr[k].num == (double)(s32)row.arr[k].num;
+                ok = whole_in(row.arr[k], -2147483648.0, 2147483647.0); // the s32 range, on the double: then the cast
                 if (ok) r[k] = (s32)row.arr[k].num;
             }
             if (ok && ((r[6] == 0 && r[4] != 0) || (r[7] == 0 && r[5] != 0))) {
