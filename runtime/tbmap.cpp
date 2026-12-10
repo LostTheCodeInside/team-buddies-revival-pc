@@ -3,6 +3,7 @@
 #include "tbmap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -440,6 +441,24 @@ std::vector<u8> make_bind(const std::vector<std::pair<std::string, std::vector<u
     return out;
 }
 
+// a whole number from lo to hi: the range is checked on the double first, so a later cast to an integer is defined
+// (NaN and the infinities fail the comparisons)
+static bool whole_in(const Json& v, double lo, double hi) {
+    return v.kind == Json::NUM && v.num >= lo && v.num <= hi && v.num == std::floor(v.num);
+}
+
+// an id that can name a file on every system: no leading or trailing dot, and no Windows device name before the
+// first dot (CON, PRN, AUX, NUL, COM1-9, LPT1-9, also COM0 and LPT0); ids are lower case already
+static bool id_names_a_file(const std::string& id) {
+    if (id.empty() || id.front() == '.' || id.back() == '.') return false;
+    const std::string stem = id.substr(0, id.find('.'));
+    static const char* const k_dev[] = {"con", "prn", "aux", "nul"};
+    for (const char* d : k_dev) if (stem == d) return false;
+    if (stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '0' && stem[3] <= '9')
+        return false;
+    return true;
+}
+
 bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std::string& err) {
     out = Map();
     out.file = file;
@@ -518,7 +537,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     JsonReader r{(const char*)manifest->data(), (const char*)manifest->data() + manifest->size()};
     if (!r.value(m) || m.kind != Json::OBJ) { err = "manifest.json is not a JSON object"; return false; }
     const Json* fmt = m.get("format");
-    const int format = fmt && fmt->kind == Json::NUM ? (int)fmt->num : 0;
+    const int format = fmt && whole_in(*fmt, 1, 1e9) ? (int)fmt->num : 0;
     if (format < 1) { err = "manifest.json: no \"format\""; return false; }
     if (format > FORMAT) { err = "made for a newer version of the game (format " + std::to_string(format) + ")"; return false; }
     out.id = text(m, "id", 64);
@@ -532,9 +551,16 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             err = "manifest.json: \"id\" may hold only a-z 0-9 . - _";
             return false;
         }
+    // the id names the level's file in maps/ (<id>.tbmap, <id>-<hash>.tbmap): Windows refuses names that start or end
+    // with a dot, and a name whose part before the first dot is a device (con, nul, com1...), whatever follows
+    if (!id_names_a_file(out.id)) {
+        err = "manifest.json: \"id\" cannot start or end with a dot, or be a Windows device name (con, prn, aux, nul, "
+              "com1-9, lpt1-9)";
+        return false;
+    }
     if (out.name.empty()) out.name = out.id;
     const Json* base = m.get("base");
-    if (!base || base->kind != Json::NUM || base->num < 0 || base->num > 45 || base->num != (int)base->num) {
+    if (!base || !whole_in(*base, 0, 45)) {
         err = "manifest.json: \"base\" must be one of the game's maps, 0 to 45";
         return false;
     }
@@ -552,7 +578,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
     }
     if (const Json* mu = m.get("music")) {
-        if (mu->kind != Json::NUM || mu->num != (int)mu->num || mu->num < 0 || mu->num > 7) {
+        if (!whole_in(*mu, 0, 7)) {
             err = "manifest.json: \"music\" must be one of the game's tracks, 0 to 7";
             return false;
         }
@@ -564,7 +590,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             const Json& pr = cr->arr[i];
             ok = pr.kind == Json::ARR && pr.arr.size() == 2;
             for (size_t k = 0; ok && k < 2; k++)
-                ok = pr.arr[k].kind == Json::NUM && pr.arr[k].num == (int)pr.arr[k].num && pr.arr[k].num >= 0 && pr.arr[k].num < 180;
+                ok = whole_in(pr.arr[k], 0, 179);
             if (ok) out.crates.emplace_back((int)pr.arr[0].num, (int)pr.arr[1].num);
         }
         if (!ok) { err = "manifest.json: \"crates\" must be 6 pairs of toys [normal, mega], 0 to 179"; return false; }
@@ -583,14 +609,14 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             if (!bt.mode) { err = "manifest.json: a battle's \"type\" must be deathmatch, bombball, domination or capture"; return false; }
             if (out.modes & bt.mode) { err = "manifest.json: two battles of the same type"; return false; }
             if (const Json* pl = b.get("players")) {
-                if (pl->kind != Json::NUM || pl->num != (int)pl->num || pl->num < 2 || pl->num > 6) {
+                if (!whole_in(*pl, 2, 6)) {
                     err = "manifest.json: a battle's \"players\" must be 2 to 6";
                     return false;
                 }
                 bt.players = (int)pl->num;
             }
             if (const Json* r = b.get("rules")) {
-                if (r->kind != Json::NUM || r->num != (int)r->num || r->num < 0 || r->num > 45) {
+                if (!whole_in(*r, 0, 45)) {
                     err = "manifest.json: a battle's \"rules\" must be one of the game's maps, 0 to 45";
                     return false;
                 }
