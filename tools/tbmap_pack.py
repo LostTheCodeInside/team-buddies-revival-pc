@@ -21,6 +21,11 @@ def check_manifest(m):
     mid = m.get("id", "")
     if not mid or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789.-_" for c in mid):
         raise SystemExit('manifest.json: "id" is required, a-z 0-9 . - _ only')
+    stem = mid.split(".")[0]
+    if mid[0] == "." or mid[-1] == "." or stem in ("con", "prn", "aux", "nul") or (
+            len(stem) == 4 and stem[:3] in ("com", "lpt") and stem[3].isdigit()):
+        raise SystemExit('manifest.json: "id" cannot start or end with a dot, or be a Windows device name '
+                         '(con, prn, aux, nul, com1-9, lpt1-9)')
     base = m.get("base")
     if not isinstance(base, int) or not 0 <= base <= 45:
         raise SystemExit('manifest.json: "base" must be one of the game\'s maps, 0 to 45')
