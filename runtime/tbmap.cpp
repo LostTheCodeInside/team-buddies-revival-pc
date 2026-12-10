@@ -578,7 +578,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
     }
     if (const Json* mu = m.get("music")) {
-        if (mu->kind != Json::NUM || mu->num != (int)mu->num || mu->num < 0 || mu->num > 7) {
+        if (!whole_in(*mu, 0, 7)) {
             err = "manifest.json: \"music\" must be one of the game's tracks, 0 to 7";
             return false;
         }
@@ -590,7 +590,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             const Json& pr = cr->arr[i];
             ok = pr.kind == Json::ARR && pr.arr.size() == 2;
             for (size_t k = 0; ok && k < 2; k++)
-                ok = pr.arr[k].kind == Json::NUM && pr.arr[k].num == (int)pr.arr[k].num && pr.arr[k].num >= 0 && pr.arr[k].num < 180;
+                ok = whole_in(pr.arr[k], 0, 179);
             if (ok) out.crates.emplace_back((int)pr.arr[0].num, (int)pr.arr[1].num);
         }
         if (!ok) { err = "manifest.json: \"crates\" must be 6 pairs of toys [normal, mega], 0 to 179"; return false; }
@@ -609,14 +609,14 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
             if (!bt.mode) { err = "manifest.json: a battle's \"type\" must be deathmatch, bombball, domination or capture"; return false; }
             if (out.modes & bt.mode) { err = "manifest.json: two battles of the same type"; return false; }
             if (const Json* pl = b.get("players")) {
-                if (pl->kind != Json::NUM || pl->num != (int)pl->num || pl->num < 2 || pl->num > 6) {
+                if (!whole_in(*pl, 2, 6)) {
                     err = "manifest.json: a battle's \"players\" must be 2 to 6";
                     return false;
                 }
                 bt.players = (int)pl->num;
             }
             if (const Json* r = b.get("rules")) {
-                if (r->kind != Json::NUM || r->num != (int)r->num || r->num < 0 || r->num > 45) {
+                if (!whole_in(*r, 0, 45)) {
                     err = "manifest.json: a battle's \"rules\" must be one of the game's maps, 0 to 45";
                     return false;
                 }
