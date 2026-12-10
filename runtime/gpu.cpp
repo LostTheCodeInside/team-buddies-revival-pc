@@ -443,15 +443,6 @@ static void w2_box(const W2Prim& p, float& x0, float& y0, float& x1, float& y1, 
     }
 }
 
-// the game's build icon, left of the pods (build_hud.cpp's boxes stand in for it while they are shown)
-static bool w2_build_icon(const W2Prim& p) {
-    if (!(p.flags & PF_TEXTURED)) return false;
-    float x0, y0, x1, y1;
-    int u0, v0;
-    w2_box(p, x0, y0, x1, y1, u0, v0);
-    return build_hud_game_icon(p.ds.texpage, p.ds.clut, u0, v0);
-}
-
 // draws what is held: in the world (narrowed about each group's middle) or the HUD (anchored to an edge or the middle)
 static void w2_flush(bool in_world) {
     if (s_w2.empty()) return;
@@ -473,55 +464,14 @@ static void w2_flush(bool in_world) {
         if (gpu_tracing())
             plog("  w2 %s %d: %d,%d-%d,%d anchor %.0f,%.0f\n", wide ? "wide" : world ? "world" : "hud", (int)(end - gr.first), gr.x0,
                  gr.y0, gr.x1, gr.y1, pivot, pivoty);
-        if (!world && !wide) { // health, ammo and timer: drawn by hud_modern.cpp (hud_style = modern), or noted
-            std::vector<HudPrim> hp;
-            for (size_t i = gr.first; i < end; i++) {
-                const W2Prim& p = s_w2[i];
-                HudPrim h = {p.ds, p.flags, p.kind == W2_RECT, 0, 0, 0, 0, 0, 0, 0, 0};
-                if (p.kind == W2_RECT) {
-                    h.x0 = p.v[0].x; h.y0 = p.v[0].y; h.x1 = p.v[0].x + p.w - 1; h.y1 = p.v[0].y + p.h - 1;
-                    h.u0 = p.v[0].u; h.v0 = p.v[0].v; h.tw = p.w; h.th = p.h;
-                } else {
-                    int u1 = 0, v1 = 0;
-                    h.x0 = h.y0 = 1 << 20; h.x1 = h.y1 = -(1 << 20); h.u0 = h.v0 = 255;
-                    for (int k = 0; k < p.n; k++) {
-                        h.x0 = std::min(h.x0, (int)p.v[k].x); h.x1 = std::max(h.x1, (int)p.v[k].x);
-                        h.y0 = std::min(h.y0, (int)p.v[k].y); h.y1 = std::max(h.y1, (int)p.v[k].y);
-                        h.u0 = std::min<int>(h.u0, p.v[k].u); u1 = std::max<int>(u1, p.v[k].u);
-                        h.v0 = std::min<int>(h.v0, p.v[k].v); v1 = std::max<int>(v1, p.v[k].v);
-                    }
-                    h.tw = u1 - h.u0 + 1;
-                    h.th = v1 - h.v0 + 1;
-                }
-                hp.push_back(h);
-            }
-            if (hud_modern_take(hp.data(), (int)hp.size(), a.clip_x1, a.clip_y1, (int)w, (int)h, gpu_display().w)) continue;
-        }
         // hud_style = modern: a piece the game draws itself in a corner or at an edge keeps the modern HUD's margin
         // there (w2_corners: every group of that corner moved alike)
         const float kx = k * hs;
         float cx = pivot, cy = pivoty;
         if (!world && !wide) w2_corner_pivots(pivot, pivoty, kx, hs, cx, cy);
         const bool disc = !world && !wide && hud_modern_on() && w2_radar_disc(gr.first, end);
-        // the pods at the top right: the game's build icon there is left out, and build_hud.cpp hears where it was
-        // drawn and where the rest begins, as moved here (its boxes go there)
-        bool icon = false;
-        if (!world && !wide && pivot == left + w && pivoty == top) {
-            float rx0 = 1e9f, ry0 = 1e9f, iy0 = 1e9f, iy1 = -1e9f;
-            for (size_t i = gr.first; i < end; i++) {
-                float x0, y0, x1, y1;
-                int u0, v0;
-                w2_box(s_w2[i], x0, y0, x1, y1, u0, v0);
-                if (w2_build_icon(s_w2[i])) { icon = true; iy0 = std::min(iy0, y0); iy1 = std::max(iy1, y1); }
-                else { rx0 = std::min(rx0, x0); ry0 = std::min(ry0, y0); }
-            }
-            if (!icon) { iy0 = ry0 - 5; iy1 = ry0 + 11; } // no icon (nothing built): where the game puts it, by the pods' top
-            if (rx0 < 1e9f)
-                build_hud_anchor((cx + (rx0 - cx) * kx - left) / w, (cy + (iy0 - cy) * hs - top) / h, (cy + (iy1 - cy) * hs - top) / h);
-        }
         for (size_t i = gr.first; i < end; i++) {
             W2Prim& p = s_w2[i];
-            if (icon && w2_build_icon(p)) continue;
             if (!wide) {
                 p.ds.w2k = world ? k : kx;
                 p.ds.w2c = world ? pivot : cx;
@@ -772,6 +722,22 @@ static void draw_polygon() {
         set_texpage(uvw[1] >> 16);
     }
     if (g_gpu_skip_draw) return; // online: another player's view (the state above is still set, as the game expects)
+    if (g_hud_src) { // a piece of the battle HUD the port draws itself (hud_source.cpp): left out, what it needs kept
+        if (g_hud_src == HUD_SRC_PODS) {
+            PodPrim q{};
+            q.ds = st;
+            q.flags = (tex ? PF_TEXTURED : 0) | (semi ? PF_SEMI : 0) | (raw && tex ? PF_RAW : 0);
+            q.n = n;
+            for (int k = 0; k < n; k++) { q.x[k] = v[k].x; q.y[k] = v[k].y; q.u[k] = v[k].u; q.v[k] = v[k].v; }
+            q.r = v[0].r; q.g = v[0].g; q.b = v[0].b;
+            hud_src_pod_prim(q);
+        } else if (g_hud_src == HUD_SRC_STATS_ICON && tex && quad && !semi) {
+            int u0 = 255, v0 = 255, u1 = 0, v1 = 0;
+            for (int k = 0; k < n; k++) { u0 = std::min<int>(u0, v[k].u); u1 = std::max<int>(u1, v[k].u); v0 = std::min<int>(v0, v[k].v); v1 = std::max<int>(v1, v[k].v); }
+            if (u1 - u0 + 1 == 32 && v1 - v0 + 1 == 32) hud_modern_icon(g_hud_src_kind, st, u0, v0);
+        }
+        return;
+    }
     if (g_pgxp && !g_gpu_flat2d) pgxp_apply(v, n);
     int flags = (tex ? PF_TEXTURED : 0) | (semi ? PF_SEMI : 0) | (raw && tex ? PF_RAW : 0) | (gouraud ? PF_GOURAUD : 0);
     if (tex && (s_e1 & 0x800) && s_tex_disable_allowed) flags &= ~PF_TEXTURED;
@@ -800,6 +766,7 @@ static void draw_rect() {
     if (tex) { u32 uv = s_cmd[i++]; u = (u8)uv; vv = (u8)(uv >> 8); st.clut = (u16)(uv >> 16); }
     if (g_gpu_skip_draw) return;
     s32 w, h;
+    const bool hud = g_hud_src != HUD_SRC_NONE; // a piece of the battle HUD the port draws itself (hud_source.cpp)
     switch (size) {
     case 0: { u32 wh = s_cmd[i++]; w = wh & 0x3FF; h = (wh >> 16) & 0x1FF; break; }
     case 1: w = h = 1; break;
@@ -809,6 +776,22 @@ static void draw_rect() {
     if (w == 0 || h == 0) return;
     u32 col = s_cmd[0] & 0xFFFFFF;
     int flags = (tex ? PF_TEXTURED : 0) | (semi ? PF_SEMI : 0) | (raw && tex ? PF_RAW : 0);
+    if (hud) {
+        if (g_hud_src == HUD_SRC_PODS) {
+            const bool fx = (s_e1 >> 12) & 1, fy = (s_e1 >> 13) & 1;
+            PodPrim q{};
+            q.ds = st;
+            q.flags = flags;
+            q.n = 4;
+            const int ua = fx ? u + w : u, ub = fx ? u : u + w, va = fy ? vv + h : vv, vb = fy ? vv : vv + h;
+            const s32 xs[4] = {x, x + w, x, x + w}, ys[4] = {y, y, y + h, y + h};
+            const int us[4] = {ua, ub, ua, ub}, vs[4] = {va, va, vb, vb};
+            for (int k = 0; k < 4; k++) { q.x[k] = xs[k]; q.y[k] = ys[k]; q.u[k] = us[k]; q.v[k] = vs[k]; }
+            q.r = (u8)col; q.g = (u8)(col >> 8); q.b = (u8)(col >> 16);
+            hud_src_pod_prim(q);
+        }
+        return;
+    }
     GpuDrawState ds = st;
     ds.dither = false;
     if (tex && !(s_e1 & 0x3000)) {
@@ -823,7 +806,7 @@ static void draw_rect() {
 
 static void draw_line_seg(u32 c0, u32 xy0, u32 c1, u32 xy1, bool semi, bool gouraud) {
     text_flush();
-    if (g_gpu_skip_draw) return;
+    if (g_gpu_skip_draw || g_hud_src) return;
     Vertex a, b;
     a.x = sx11(xy0) + s_offx; a.y = sx11(xy0 >> 16) + s_offy;
     b.x = sx11(xy1) + s_offx; b.y = sx11(xy1 >> 16) + s_offy;

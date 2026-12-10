@@ -314,21 +314,32 @@ bool platform_restart_hidden();       // this frame is on that way (gpu.cpp: the
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
 // hud_style = modern (hud_modern.cpp): a 2D primitive of a HUD group, as gpu.cpp's widescreen 2D pass holds it
-struct HudPrim {
-    GpuDrawState ds;
-    int flags;
-    bool rect;              // a sprite (else a polygon)
-    int x0, y0, x1, y1;     // screen bounds, VRAM pixels, inclusive
-    int u0, v0, tw, th;     // the texels it covers
-};
 bool hud_modern_on();
-// a HUD group of the frame (drawing area x, y, w, h; the display's width): true = it is the health, the ammo or the
-// timer, now drawn by hud_modern.cpp (the caller leaves its primitives out); with hud_style = original it only notes
-// that the battle HUD is there (hud_battle)
-bool hud_modern_take(const HudPrim* p, int n, int area_x, int area_y, int area_w, int area_h, int display_w);
-// build_hud.cpp: a HUD primitive textured there is the game's build icon (left of the pods, top right), which the
-// build boxes replace while they are shown (gpu.cpp leaves it out); where it was drawn, fractions of the picture
-bool build_hud_game_icon(u16 texpage, u16 clut, int u0, int v0);
+// hud_style = modern (hud_source.cpp): which of the battle HUD's pieces the packet going to the GPU is (HUD_SRC_*, rec.h),
+// set by sched.cpp around each packet of a list; gpu.cpp leaves such a primitive out (the pods' it passes on)
+extern int g_hud_src, g_hud_src_kind; // g_hud_src_kind: a counter's, 0 health, 1 ammo
+void hud_src_list_begin();
+int hud_src_packet(u32 addr);
+void hud_src_list_end();
+// the buddies' pods at the top right, as the game builds them (a polygon, n 3 or 4, the PS1's vertex order, or a
+// sprite turned into one; VRAM pixels and texels)
+struct PodPrim {
+    GpuDrawState ds;
+    int flags, n;
+    s32 x[4], y[4];
+    int u[4], v[4];
+    u8 r, g, b;
+};
+void hud_src_pod_prim(const PodPrim& p);
+// hud_modern.cpp: the pods of the list that went out, drawn crisp at the top right of the picture
+void hud_modern_pods(const PodPrim* p, int n);
+// hud_modern.cpp: the text of a counter as the game formatted it: 0 health, 1 ammo, 2 the match timer
+void hud_modern_text(int which, const char* text);
+// a counter's icon as the game drew it (32 x 32 texels from its texture page), 0 health, 1 ammo
+void hud_modern_icon(int which, const GpuDrawState& ds, int u0, int v0);
+// build_hud.cpp: its boxes are shown (gpu.cpp leaves the game's build icon out, left of the pods); where the game's
+// icon was drawn (or the redrawn pods' top left), fractions of the picture
+bool build_hud_boxes_shown();
 void build_hud_anchor(float x0, float y0, float y1);
 // the margin the modern HUD keeps from the picture's edges, in VRAM pixels of a drawing area w x h (false: none yet);
 // gpu.cpp moves the game's other HUD pieces (the radar, the buddies' pods) to it

@@ -107,7 +107,8 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 // 26: typed chat (P_CHAT) in the waiting room and the session, passed on by the host like the quick chat
 // 27: no START reaches the game in a battle: its pause stopped everyone (online_pause.cpp)
 // 28: a custom level's own crate zone settings ("zones", cdrom.cpp zones_levels) change when and how many crates fall
-const u16 PROTO = 28; // 4: the frames of a load take no input (netplay_sync);
+// 29: a pick in the build boxes travels in a player's input as all four directions and a command (build_hud.cpp)
+const u16 PROTO = 29; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
                       // 8: 5 or 6 players: more land on Chocks Wahay! (six.cpp: six_more_land)

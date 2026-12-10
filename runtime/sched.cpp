@@ -323,12 +323,14 @@ static void dma_run(int n) {
         const bool tr = dma_trace && gpu_tracing();
         if (tr) plog("dma list @%08X\n", addr);
         const bool views = view_list_begin(); // online: the list may hold another player's view
+        hud_src_list_begin();                  // the battle HUD's pieces the port draws itself (hud_source.cpp)
         while (guard++ < 0x100000) {
             u32 hdr = r32(addr);
             u32 cnt = hdr >> 24;
             buf.resize(cnt);
             for (u32 k = 0; k < cnt; k++) buf[k] = r32(addr + 4 + k * 4);
             g_gpu_skip_draw = views && cnt && view_packet(addr, buf.data(), cnt);
+            g_hud_src = cnt ? hud_src_packet(addr) : HUD_SRC_NONE;
             if (tr && cnt) plog(" p %06X %u %08X %08X%s\n", addr, cnt, buf[0], cnt > 1 ? buf[1] : 0, g_gpu_skip_draw ? " (left out)" : "");
             g_gpu_packet = addr; // frame interpolation matches primitives by the order the game built them
             if (cnt) gpu_dma_write(buf.data(), (int)cnt);
@@ -338,6 +340,8 @@ static void dma_run(int n) {
             addr = hdr & RAM_MASK & ~3u;
         }
         g_gpu_skip_draw = false;
+        g_hud_src = HUD_SRC_NONE;
+        hud_src_list_end();
         if (views) view_list_end();
         c.madr = 0x00FFFFFF;
         dma_finish(n);

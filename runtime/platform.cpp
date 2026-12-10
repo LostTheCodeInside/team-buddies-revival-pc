@@ -184,7 +184,7 @@ static bool s_show_exact; // the picture is already at its size in the window: s
 static ID3D11PixelShader* s_ps_overlay;   // the chips over the picture
 static ID3D11BlendState* s_blend_premul;
 struct OverlayTex { ID3D11Texture2D* tex; ID3D11ShaderResourceView* srv; int w, h; unsigned version; };
-static OverlayTex s_ov[14];               // the modern HUD (3), the FPS counter, the notices, the ping, the pause menu, the nicknames (6), the build boxes
+static OverlayTex s_ov[15];               // the modern HUD (3), the FPS counter, the notices, the ping, the pause menu, the nicknames (6), the build boxes, the pods
 const char* present_backend() { return "DX11"; }
 // The FPS counter's GPU time: two timestamp queries around everything drawn between two presents, read back a
 // few frames later without waiting for the GPU. -1 until a frame was read (or the driver has no such queries).
@@ -628,12 +628,13 @@ bool d3d_show(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float
         ID3D11ShaderResourceView* none = nullptr;
         s_ctx->PSSetShaderResources(0, 1, &none);
     }
-    const FpsOverlay* hud[3] = {};
+    const FpsOverlay* hud[4] = {};
     hud_modern_overlays(ww, wh, hud);
     const FpsOverlay* tags[6] = {};
     nametag_overlays(ww, wh, tags);
     for (int i = 0; i < 6; i++) draw_overlay(tags[i], s_ov[7 + i]); // under the HUD
     for (int i = 0; i < 3; i++) draw_overlay(hud[i], s_ov[i]);
+    draw_overlay(hud[3], s_ov[14]);
     draw_overlay(fps_overlay(wh), s_ov[3]);
     draw_overlay(notice_overlay(ww, wh), s_ov[4]);
     draw_overlay(ping_overlay(ww, wh), s_ov[5]);

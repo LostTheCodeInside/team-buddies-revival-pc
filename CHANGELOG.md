@@ -43,9 +43,12 @@
 - Online: START pauses only your own screen; the battle goes on for the others (PROTO 27).
 - Keyboard and mouse: Modern controls (WASD + mouse) by default; Classic preset in the launcher.
 - Editor page: a new map from a game map or an empty one, progress with Cancel, Edit on each custom map.
+- Modern HUD: the game's HUD is switched off in the routines that draw it; pods redrawn crisp.
+- Build boxes set the item directly (PROTO 29).
 
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.
+- Modern HUD: no more one-frame jumps of the HUD to its 4:3 places.
 
 ## 0.11.0 - 2026-12-08
 

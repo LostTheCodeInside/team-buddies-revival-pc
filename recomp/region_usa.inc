@@ -156,6 +156,15 @@ static Patch k_patches[] = {
     // online: the radar's mark functions (entry hooks below) before they return
     {"ENG", 0x80088F6Cu, nullptr, "online_radar_mark_end();"},
     {"ENG", 0x80089234u, nullptr, "online_radar_mark_end();"},
+    // hud_style = modern: the battle HUD's routines just before they return, and the text a number was formatted into
+    // (hud_source.cpp; their entries are in k_entry_hooks)
+    {"ENG", 0x80079A08u, nullptr, "hud_src_leave(HUD_SRC_ICON);"},
+    {"ENG", 0x8007A038u, nullptr, "hud_src_leave(HUD_SRC_PODS);"},
+    {"ENG", 0x80091BD4u, nullptr, "hud_src_leave(HUD_SRC_STATS);"},
+    {"ENG", 0x80092650u, nullptr, "hud_src_leave(HUD_SRC_STATS_ICON);"},
+    {"ENG", 0x80092000u, nullptr, "hud_src_leave(HUD_SRC_TIMER);"},
+    {"ENG", 0x80091FD0u, nullptr, "hud_src_text(c->r[29] + 24u);"},
+    {"ENG", 0x80091EA8u, nullptr, "hud_src_text(c->r[16] + 40u);"},
     // Placed units (PLD block 6): the pool of buddies, humans and mechs a level places (types 7, 8, 10, 13, 18, 35,
     // 46-48, 51-53, 56, 57; GAME 800E0F5C: 9 places of 904 bytes at 8010E090) has NPC_PLACES at NPC_UNITS (rec.h), in
     // every build, for custom levels with many: its base in the 10 functions that find a unit from its place, the cap
@@ -212,6 +221,13 @@ static Hook k_entry_hooks[] = {
     // online: a mark on the radar (2 players, 3 or more); the other players' units are left out (online_view.cpp)
     {"ENG", 0x80088A28u, "online_radar_mark(c->r[31], c->r[7]);"},
     {"ENG", 0x80088F78u, "online_radar_mark(c->r[31], c->r[5]);"},
+    // the battle HUD: the build icon and the pods, a counter (health or ammo) and its icon, a number or the timer
+    // (hud_source.cpp: their primitives are found by these, hud_style = modern draws its own)
+    {"ENG", 0x80079510u, "hud_src_enter(HUD_SRC_ICON, c->r[4]);"},
+    {"ENG", 0x80079A14u, "hud_src_enter(HUD_SRC_PODS, c->r[4]);"},
+    {"ENG", 0x80091B3Cu, "hud_src_enter(HUD_SRC_STATS, c->r[4]);"},
+    {"ENG", 0x8009200Cu, "hud_src_enter(HUD_SRC_STATS_ICON, c->r[4]);"},
+    {"ENG", 0x80091F58u, "hud_src_enter(HUD_SRC_TIMER, c->r[4]);"},
 };
 static Hook k_call_hooks[] = {
     {"ENG", 0x8006E274u, "if (g_six || six_hill()) six_spawn(c);"},
