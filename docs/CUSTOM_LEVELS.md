@@ -65,7 +65,9 @@ nothing to install (`launcher/app.cpp`, `ed_*`):
    draws their terrain (the first time: a minute).
 3. `editor_server.py` starts on 127.0.0.1 (port 8790, or the next free one) with `TB_EDITOR_DATA` (that folder) and
    `TB_PORT_MAPS` (the `maps` folder): Export .tbmap writes there, replacing the same package. It stops with the
-   launcher, or with Stop.
+   launcher, or with Stop. It answers only this machine's page: the `Host` header must be `127.0.0.1` or `localhost`
+   at its port, and each request carries a token the launcher makes at every start (`TB_EDITOR_TOKEN`), given once in
+   the address it opens (`?token=`) and then kept by the browser in an HttpOnly, SameSite=Strict cookie.
 
 **Edit** next to a custom level on the Maps page runs `tb_tbmap.py --import` on it: its level becomes the editor's edit
 of its base map (an edit of that map from another package is kept in `mods-kept/`), the browser opens on it, and the
