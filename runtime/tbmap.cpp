@@ -3,6 +3,7 @@
 #include "tbmap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -408,6 +409,12 @@ std::vector<u8> make_bind(const std::vector<std::pair<std::string, std::vector<u
     return out;
 }
 
+// a whole number from lo to hi: the range is checked on the double first, so a later cast to an integer is defined
+// (NaN and the infinities fail the comparisons)
+static bool whole_in(const Json& v, double lo, double hi) {
+    return v.kind == Json::NUM && v.num >= lo && v.num <= hi && v.num == std::floor(v.num);
+}
+
 // an id that can name a file on every system: no leading or trailing dot, and no Windows device name before the
 // first dot (CON, PRN, AUX, NUL, COM1-9, LPT1-9, also COM0 and LPT0); ids are lower case already
 static bool id_names_a_file(const std::string& id) {
@@ -487,7 +494,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     JsonReader r{(const char*)manifest->data(), (const char*)manifest->data() + manifest->size()};
     if (!r.value(m) || m.kind != Json::OBJ) { err = "manifest.json is not a JSON object"; return false; }
     const Json* fmt = m.get("format");
-    const int format = fmt && fmt->kind == Json::NUM ? (int)fmt->num : 0;
+    const int format = fmt && whole_in(*fmt, 1, 1e9) ? (int)fmt->num : 0;
     if (format < 1) { err = "manifest.json: no \"format\""; return false; }
     if (format > FORMAT) { err = "made for a newer version of the game (format " + std::to_string(format) + ")"; return false; }
     out.id = text(m, "id", 64);
@@ -510,7 +517,7 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
     }
     if (out.name.empty()) out.name = out.id;
     const Json* base = m.get("base");
-    if (!base || base->kind != Json::NUM || base->num < 0 || base->num > 45 || base->num != (int)base->num) {
+    if (!base || !whole_in(*base, 0, 45)) {
         err = "manifest.json: \"base\" must be one of the game's maps, 0 to 45";
         return false;
     }
