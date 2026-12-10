@@ -15,6 +15,10 @@ OUT=${OUT:-$ROOT/build-linux}
 GEN=${GEN:-$ROOT/generated}
 RECOMP_FLAGS=${RECOMP_FLAGS:-}
 SEEDS=${SEEDS:-$ROOT/extra_seeds.txt}
+GAME=${GAME:-TeamBuddies}               # the game's file name: TeamBuddiesEU for the European disc, which the launcher
+                                        # starts for that disc; both games can then share one $OUT folder
+OBJ=$OUT/obj GENOBJ=$OUT/gen            # objects of the runtime and of the recompiled code, per game
+[ "$GAME" = TeamBuddies ] || { OBJ=$OUT/obj-$GAME; GENOBJ=$OUT/gen-$GAME; }
 DISC=${DISC:-"$ROOT/../Team Buddies.cue"}
 CXX=${CXX:-g++}
 JOBS=${JOBS:-$(nproc)}
@@ -34,7 +38,7 @@ fi
 # through other types, as it does when MSVC builds it
 CFLAGS="-std=c++17 -O2 -g0 -fwrapv -fno-strict-aliasing -DNDEBUG -Wall -Wno-unknown-pragmas -Wno-unused-function \
 -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label -Wno-sign-compare -Wno-format-truncation -Wno-vexing-parse"
-mkdir -p "$OUT/obj" "$OUT/gen" "$GEN"
+mkdir -p "$OBJ" "$GENOBJ" "$GEN"
 
 # compile <folder> <extra flags> <files...>: one object each, in parallel; stops at the first error
 compile() {
@@ -60,13 +64,13 @@ if [ "$MODE" = all ] || [ "$MODE" = misses ]; then
     fi
     "$OUT/recomp" $RECOMP_FLAGS "$DISC" "$GEN" "$@"
     echo "=== compiling recompiled code (this takes a while)"
-    rm -f "$OUT/gen/"*.o
-    compile "$OUT/gen" "-w" "$GEN/"*.cpp
+    rm -f "$GENOBJ/"*.o
+    compile "$GENOBJ" "-w" "$GEN/"*.cpp
 fi
 
 if [ "$MODE" != launcher ]; then
 echo "=== compiling runtime"
-rm -f "$OUT/obj/"*.o
+rm -f "$OBJ/"*.o
 # the Windows-only parts (Win32 window and Direct3D 11, GDI+ prompts, the Win32 online dialogs) are replaced by runtime/sdl
 set --
 for f in "$ROOT/runtime/"*.cpp "$ROOT/runtime/sdl/"*.cpp; do
@@ -75,14 +79,14 @@ for f in "$ROOT/runtime/"*.cpp "$ROOT/runtime/sdl/"*.cpp; do
     *) set -- "$@" "$f" ;;
     esac
 done
-compile "$OUT/obj" "$SDL_CFLAGS" "$@"
+compile "$OBJ" "$SDL_CFLAGS" "$@"
 
 echo "=== linking"
 # -rdynamic: crash and hang reports name the recompiled functions; $ORIGIN: libSDL3.so.0 next to the game;
 # the C++ runtime linked in, so the binary runs on distributions with an older one
-$CXX -o "$OUT/TeamBuddies" "$OUT/obj/"*.o "$OUT/gen/"*.o ${SDL3_DIR:+"-L$SDL3_DIR/lib"} ${SDL3_DIR:+-lSDL3} $SDL_LIBS \
+$CXX -o "$OUT/$GAME" "$OBJ/"*.o "$GENOBJ/"*.o ${SDL3_DIR:+"-L$SDL3_DIR/lib"} ${SDL3_DIR:+-lSDL3} $SDL_LIBS \
     -rdynamic -Wl,-rpath,'$ORIGIN' -static-libstdc++ -static-libgcc -lpthread -ldl
-echo "=== done: $OUT/TeamBuddies"
+echo "=== done: $OUT/$GAME"
 fi
 
 echo "=== building launcher"
@@ -91,7 +95,7 @@ echo "=== building launcher"
 mkdir -p "$OUT/launcher"
 rm -f "$OUT/launcher/"*.o
 PIDS=""
-for f in "$ROOT/launcher/app.cpp" "$ROOT/launcher/ui.cpp" "$ROOT/launcher/update_common.cpp" "$ROOT/launcher/linux/"*.cpp \
+for f in "$ROOT/launcher/app.cpp" "$ROOT/launcher/ui.cpp" "$ROOT/launcher/update_common.cpp" "$ROOT/launcher/online.cpp" "$ROOT/launcher/linux/"*.cpp \
     "$ROOT/runtime/settings.cpp" "$ROOT/runtime/sdl/app_icon.cpp"; do
     $CXX $CFLAGS $SDL_CFLAGS ${SDL3_DIR:+"-I$SDL3_DIR/include"} -I"$ROOT/launcher" -I"$ROOT/runtime" -I"$ROOT/third_party/stb" \
         "-DTB_FONT_DIR=\"$ROOT/launcher/linux/fonts\"" "-DTB_CHANGELOG=\"$ROOT/CHANGELOG.md\"" \

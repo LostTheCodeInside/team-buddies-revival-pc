@@ -14,6 +14,10 @@ OUT=${OUT:-$ROOT/build-macos}
 GEN=${GEN:-$ROOT/generated}             # where the recompiled game code goes (one folder per disc build)
 RECOMP_FLAGS=${RECOMP_FLAGS:-}          # e.g. --no-patches: the game's code without the port's patches (another region)
 SEEDS=${SEEDS:-$ROOT/extra_seeds.txt}      # hand-written seeds for this disc (extra_seeds_pal.txt for the European one)
+GAME=${GAME:-TeamBuddies}               # the game's file name: TeamBuddiesEU for the European disc, which the launcher
+                                        # starts for that disc; both games can then share one $OUT folder
+OBJ=$OUT/obj GENOBJ=$OUT/gen            # objects of the runtime and of the recompiled code, per game
+[ "$GAME" = TeamBuddies ] || { OBJ=$OUT/obj-$GAME; GENOBJ=$OUT/gen-$GAME; }
 DISC=${DISC:-"$ROOT/../Team Buddies.cue"}
 CXX=${CXX:-clang++}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
@@ -33,7 +37,7 @@ CFLAGS="-std=c++17 -O2 -g0 -fwrapv -fno-strict-aliasing -ffp-contract=off -DNDEB
 -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label -Wno-sign-compare -Wno-vexing-parse -Wno-deprecated-declarations"
 # the oldest macOS (also in both links below; without it clang targets the Mac it builds on)
 CFLAGS="$MINOS $CFLAGS"
-mkdir -p "$OUT/obj" "$OUT/gen" "$GEN"
+mkdir -p "$OBJ" "$GENOBJ" "$GEN"
 
 # compile <folder> <extra flags> <files...>: one object each, in parallel; stops at the first error
 compile() {
@@ -58,23 +62,23 @@ if [ "$MODE" != runtime ] && [ "$MODE" != launcher ]; then
     fi
     "$OUT/recomp" $RECOMP_FLAGS "$DISC" "$GEN" "$@"
     echo "=== compiling recompiled code (this takes a while)"
-    rm -f "$OUT/gen/"*.o "$OUT/gen/target.txt"
-    compile "$OUT/gen" "-w" "$GEN/"*.cpp
-    echo "$MACOSX_DEPLOYMENT_TARGET" > "$OUT/gen/target.txt"
-elif [ "$MODE" = runtime ] && [ "$(cat "$OUT/gen/target.txt" 2>/dev/null)" != "$MACOSX_DEPLOYMENT_TARGET" ]; then
+    rm -f "$GENOBJ/"*.o "$GENOBJ/target.txt"
+    compile "$GENOBJ" "-w" "$GEN/"*.cpp
+    echo "$MACOSX_DEPLOYMENT_TARGET" > "$GENOBJ/target.txt"
+elif [ "$MODE" = runtime ] && [ "$(cat "$GENOBJ/target.txt" 2>/dev/null)" != "$MACOSX_DEPLOYMENT_TARGET" ]; then
     # the recompiled code's objects carry the deployment target too: built for another one (or before it was
     # noted), they are compiled again from $GEN/ (the recompiler is not run)
     set -- "$GEN/"*.cpp
     [ -f "$1" ] || { echo "no recompiled code in $GEN - run ./build_mac.sh first"; exit 1; }
     echo "=== compiling recompiled code again for macOS $MACOSX_DEPLOYMENT_TARGET (this takes a while)"
-    rm -f "$OUT/gen/"*.o "$OUT/gen/target.txt"
-    compile "$OUT/gen" "-w" "$@"
-    echo "$MACOSX_DEPLOYMENT_TARGET" > "$OUT/gen/target.txt"
+    rm -f "$GENOBJ/"*.o "$GENOBJ/target.txt"
+    compile "$GENOBJ" "-w" "$@"
+    echo "$MACOSX_DEPLOYMENT_TARGET" > "$GENOBJ/target.txt"
 fi
 
 if [ "$MODE" != launcher ]; then
 echo "=== compiling runtime"
-rm -f "$OUT/obj/"*.o
+rm -f "$OBJ/"*.o
 # the Windows-only parts are replaced by runtime/sdl
 set --
 for f in "$ROOT/runtime/"*.cpp "$ROOT/runtime/sdl/"*.cpp; do
@@ -83,12 +87,12 @@ for f in "$ROOT/runtime/"*.cpp "$ROOT/runtime/sdl/"*.cpp; do
     *) set -- "$@" "$f" ;;
     esac
 done
-compile "$OUT/obj" "" "$@"
+compile "$OBJ" "" "$@"
 
 echo "=== linking"
 # -export_dynamic: crash and hang reports name the recompiled functions; @executable_path: the libraries next to the game;
 # -stack_size: the recompiled code nests calls deeply (the Windows exe reserves 32 MB), the main thread gets 64 MB
-$CXX $MINOS -o "$OUT/TeamBuddies" "$OUT/obj/"*.o "$OUT/gen/"*.o -L"$SDL3_DIR/lib" -lSDL3 \
+$CXX $MINOS -o "$OUT/$GAME" "$OBJ/"*.o "$GENOBJ/"*.o -L"$SDL3_DIR/lib" -lSDL3 \
     -Wl,-export_dynamic -Wl,-stack_size,0x4000000 -Wl,-rpath,@executable_path -lpthread
 
 echo "=== bundling SDL3 and MoltenVK (Vulkan on macOS) next to the game"
@@ -100,10 +104,10 @@ cp -L "$SDL3_DIR/lib/libSDL3.0.dylib" "$SDL3_DIR/lib/libMoltenVK.dylib" "$OUT/" 
 chmod u+w "$OUT/libSDL3.0.dylib" "$OUT/libMoltenVK.dylib"
 install_name_tool -id @rpath/libSDL3.0.dylib "$OUT/libSDL3.0.dylib"
 install_name_tool -id @rpath/libMoltenVK.dylib "$OUT/libMoltenVK.dylib"
-install_name_tool -change "$(otool -L "$OUT/TeamBuddies" | awk '/libSDL3/ {print $1; exit}')" @rpath/libSDL3.0.dylib "$OUT/TeamBuddies"
+install_name_tool -change "$(otool -L "$OUT/$GAME" | awk '/libSDL3/ {print $1; exit}')" @rpath/libSDL3.0.dylib "$OUT/$GAME"
 # arm64 refuses unsigned or modified binaries: an ad-hoc signature (not notarized, see README)
-for f in libSDL3.0.dylib libMoltenVK.dylib TeamBuddies; do codesign --force --sign - "$OUT/$f"; done
-echo "=== done: $OUT/TeamBuddies"
+for f in libSDL3.0.dylib libMoltenVK.dylib "$GAME"; do codesign --force --sign - "$OUT/$f"; done
+echo "=== done: $OUT/$GAME"
 fi
 
 echo "=== building launcher"
@@ -114,7 +118,7 @@ echo "=== building launcher"
 mkdir -p "$OUT/launcher"
 rm -f "$OUT/launcher/"*.o
 PIDS=""
-for f in "$ROOT/launcher/app.cpp" "$ROOT/launcher/ui.cpp" "$ROOT/launcher/update_common.cpp" "$ROOT/launcher/linux/"*.cpp \
+for f in "$ROOT/launcher/app.cpp" "$ROOT/launcher/ui.cpp" "$ROOT/launcher/update_common.cpp" "$ROOT/launcher/online.cpp" "$ROOT/launcher/linux/"*.cpp \
     "$ROOT/runtime/settings.cpp" "$ROOT/runtime/sdl/app_icon.cpp"; do
     $CXX $CFLAGS -I"$SDL3_DIR/include" -I"$ROOT/launcher" -I"$ROOT/runtime" -I"$ROOT/third_party/stb" \
         "-DTB_FONT_DIR=\"$ROOT/launcher/linux/fonts\"" "-DTB_CHANGELOG=\"$ROOT/CHANGELOG.md\"" \

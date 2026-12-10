@@ -66,7 +66,9 @@ struct Settings {
     bool multitap = false;     // emulate a multitap in port 1 (4 players)
     bool vibration = true;     // controller rumble
     bool analog_stick = true;  // the pad is a DualShock in analog mode: the left stick steers in any direction
-    bool skip_intro = true;    // press Start through the logo and intro movies at boot
+    bool skip_intro = true;    // the logos and intro movies at boot run unseen: the game opens at the main menu
+    int language = 0;          // the European disc's language, by its screen's order: 0 English, 1 Italian, 2 Spanish;
+                               // -1 = that screen asks at every start
     bool fast_loading = true;  // while the game reads the disc it runs unpaced (the loading screens go by quickly)
     bool check_updates = true; // the launcher looks for a newer release on GitHub when it opens
     std::string update_skip;   // a release's tag the launcher's update pop-up was told to skip ("v0.3.0")
@@ -75,12 +77,24 @@ struct Settings {
     int button_icons = 0;      // 0 = follow the input device, 1 = PlayStation, 2 = Xbox, 3 = keyboard
     std::string online_address;  // last host joined (F9 dialog)
     int online_port = 7845;
+    // the name the other players of an online session see (the HUD's player list); empty = "Player N". Up to
+    // NICKNAME_MAX printable ASCII characters (settings_nickname cleans it)
+    std::string nickname;
+    // the rules of a room this machine hosts (netplay.cpp MatchRules, picked in the launcher's waiting room): the radar
+    // (0 = none, 1 = the map and every team's base without the other players' units, 2 = everything) and whether the
+    // player list shows the other players' health and buddies
+    int online_radar = 1;
+    bool online_stats = false;
     // matchmaking server for Quick Match and room codes (host[:port], port 7847 by default; empty = none):
     // the project's public tbmatch (server/)
     std::string match_server = "185.128.227.91";
     Bindings bind;
 };
 extern Settings g_settings;
+const int NICKNAME_MAX = 15;
+// a nickname as the settings and the online session keep it: printable ASCII (space to ~), spaces at either end
+// and doubled inside dropped, at most NICKNAME_MAX characters
+std::string settings_nickname(const std::string& in);
 // The vsync in effect. macOS shows every window at the monitor's rate and MoltenVK has no mailbox: without vsync
 // a present only runs out of drawables and stalls for a refresh or two (stutter), so there it is always on.
 inline bool settings_vsync(const Settings& s) {

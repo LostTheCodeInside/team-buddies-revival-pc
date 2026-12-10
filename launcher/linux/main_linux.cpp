@@ -225,36 +225,63 @@ static void SDLCALL dialog_done(void*, const char* const* files, int) {
     SDL_PushEvent(&e);
 }
 void choose_disc() {
-    static const SDL_DialogFileFilter filters[] = {{"PlayStation disc image (*.cue)", "cue"}, {"All files", "*"}};
+    // only .cue files can be picked: the game opens the .cue, which lists the disc's track files (.bin)
+    static const SDL_DialogFileFilter filters[] = {{"Team Buddies disc image, the .cue file (*.cue)", "cue"}};
     if (s_dialog_open.exchange(true)) return; // one at a time
-    SDL_ShowOpenFileDialog(dialog_done, nullptr, s_window, filters, 2, nullptr, false);
+    static SDL_PropertiesID props;
+    if (!props) {
+        props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 1);
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Choose the .cue file of your Team Buddies disc (USA or Europe)");
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_window);
+    SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, dialog_done, nullptr, props);
 }
 
-static bool spawn(const std::wstring& exe, const std::wstring& dir, const char* arg, pid_t& pid, int& err) {
+static bool spawn(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, pid_t& pid, int& err) {
     const std::string e = to_utf8(exe), d = to_utf8(dir);
-    char* argv[] = {const_cast<char*>(e.c_str()), const_cast<char*>(arg), nullptr};
+    std::vector<char*> argv = {const_cast<char*>(e.c_str())};
+    for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addchdir_np(&fa, d.c_str());
-    err = posix_spawn(&pid, e.c_str(), &fa, nullptr, argv, environ);
+    err = posix_spawn(&pid, e.c_str(), &fa, nullptr, argv.data(), environ);
     posix_spawn_file_actions_destroy(&fa);
     return err == 0;
 }
-bool start_game(const std::wstring& exe, const std::wstring& dir, std::wstring& err) {
+bool start_game(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args, std::wstring& err,
+                bool hide) {
     pid_t pid = 0;
     int e = 0;
-    if (!spawn(exe, dir, nullptr, pid, e)) {
+    if (!spawn(exe, dir, args, pid, e)) {
         err = from_utf8(strerror(e));
         return false;
     }
-    if (s_window) SDL_HideWindow(s_window);
-    s_hidden = true;
+    if (hide) hide_window();
     std::thread([pid] {
         int st = 0;
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         post(MSG_GAME_EXITED, WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     }).detach();
     return true;
+}
+void hide_window() {
+    if (s_window) SDL_HideWindow(s_window);
+    s_hidden = true;
+}
+int run_wait(const std::wstring& exe, const std::wstring& dir, const std::vector<std::string>& args) {
+    pid_t pid = 0;
+    int e = 0, st = 0;
+    if (!spawn(exe, dir, args, pid, e)) return -1;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+void text_input(bool on) {
+    if (!s_window || on == SDL_TextInputActive(s_window)) return;
+    if (on) SDL_StartTextInput(s_window);
+    else SDL_StopTextInput(s_window);
 }
 void game_ended() {
     s_hidden = false;
@@ -265,7 +292,7 @@ bool restart_updated(const std::wstring& dir) {
     if (s_lock >= 0) { ::close(s_lock); s_lock = -1; } // or the new one would find this one still running
     pid_t pid = 0;
     int e = 0;
-    return spawn(dir + L"TeamBuddiesLauncher", dir, "--updated", pid, e);
+    return spawn(dir + L"TeamBuddiesLauncher", dir, {"--updated"}, pid, e);
 }
 void quit() { s_running = false; }
 } // namespace plat
@@ -320,6 +347,7 @@ static void handle(const SDL_Event& e) {
     case SDL_EVENT_KEY_DOWN:
         if (!e.key.repeat && app_key_capture(key_by_sdl(e.key.key), e.key.key == SDLK_ESCAPE)) { s_dirty = true; break; }
         if (e.key.key == SDLK_ESCAPE) ui::in.escape = true;
+        if (e.key.key == SDLK_BACKSPACE && SDL_TextInputActive(s_window)) app_char(L'\b');
         if ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && !e.key.repeat) app_key_enter();
         else {
             const SDL_Keycode k = e.key.key;
@@ -328,6 +356,11 @@ static void handle(const SDL_Event& e) {
                 : k == SDLK_PAGEDOWN ? NK_PAGE_DOWN : k == SDLK_SPACE && !e.key.repeat ? NK_CHOOSE : -1;
             if (nk >= 0) app_key_nav(nk);
         }
+        s_dirty = true;
+        break;
+    case SDL_EVENT_TEXT_INPUT: // UTF-8: the room code takes plain letters and digits only
+        for (const char* p = e.text.text; p && *p; p++)
+            if ((unsigned char)*p < 128) app_char((wchar_t)*p);
         s_dirty = true;
         break;
     default:

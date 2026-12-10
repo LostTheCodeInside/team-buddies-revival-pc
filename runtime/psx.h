@@ -291,15 +291,22 @@ void platform_present_image(const u32* rgba, int w, int h, int stride, bool enab
 // scaled and sharpened on the GPU to its size in the window (present.hlsl)
 void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enabled);
 void platform_hold_frame();           // a frame that is not shown: the window keeps its picture
+void platform_show_window();          // a window created hidden (--background) comes up, in front
+// the launcher's ONLINE page (launcher_link.cpp): --background (no window and no sound until the match begins) and
+// --control PORT (the waiting room's state to the launcher, its commands back)
+void launcher_link_start(int argc, char** argv);
+bool launcher_background();
+void launcher_link_tick();            // every frame, game thread
 void platform_reshow(bool shot);      // the last picture again with the chips as they are now (a wait: no frame, no
                                       // pacing, not counted); shot: saved as a screenshot (test harness)
 void platform_loading_sound(const s16* stereo, int frames); // fast loading: never through audible sound
 bool platform_loading_frame();        // the frame that begins now is part of a load (the same on every machine online)
 void platform_loading_reset();        // an online session begins: no load is under way
 bool platform_loading_hold();         // fast loading: this frame is not shown (the loading screen is, 30 times a second)
-void platform_restart_hide();         // the soft reset that ends a session runs unseen, unpaced and silent...
-void platform_restart_shown();        // ...up to the ONLINE screen (online_menu.cpp), then the game shows again
-bool platform_restart_hidden();       // such a restart is under way (gpu.cpp: the window keeps its last picture)
+void platform_restart_hide();         // the soft reset that ends a session, and with skip_intro the start of the
+                                      // program, run unseen, unpaced and silent...
+void platform_restart_shown();        // ...up to HOME or its ONLINE screen (online_menu.cpp), then the game shows again
+bool platform_restart_hidden();       // this frame is on that way (gpu.cpp: the window keeps its last picture)
 u64 gpu_flips();                      // frames the game has shown so far (its display start moved)
 bool gpu_frame_flat();                // widescreen 2D: the frame shown has no 3D (shown at 4:3)
 // hud_style = modern (hud_modern.cpp): a 2D primitive of a HUD group, as gpu.cpp's widescreen 2D pass holds it
@@ -385,6 +392,19 @@ bool card_borrowed(); // this run plays on the host's cards (an online client): 
 
 // ------------------------------------------------------------------ online play (netplay.cpp)
 bool netplay_start(int argc, char** argv, const std::vector<u8>& exe); // --host / --join ...: opens the waiting room (true)
+void netplay_ids(const std::vector<u8>& exe, u64& build, u64& disc); // what the server's room list matches (--online-ids)
+// the battle a session starts with (the launcher's ONLINE page: the host picks it before START, every game gets it
+// with START): BATTLE SELECT's rows as the game keeps them (online_menu.cpp BS_*); on = 0: picked in BATTLE SELECT
+struct BattleSetup { u8 on = 0, type = 0, map = 0, limit = 1, toys = 0; };
+void netplay_set_battle(const BattleSetup& b); // this machine's choice for a room it hosts (before START)
+BattleSetup netplay_battle();                  // the session's
+// the host's rules for an online match, the same on every machine (they come with START): radar 0 = none, 1 = the map
+// and every team's base, no one else's units (the default), 2 = everything the game draws on it; stats: the player
+// list shows the others' health and buddies too (default: only this machine's own). Drawing only.
+struct MatchRules { u8 radar = 1, stats = 0; };
+void netplay_set_rules(const MatchRules& r); // this machine's choice for a room it hosts (before START)
+MatchRules netplay_rules();                  // the session's (offline: the defaults)
+bool launcher_battle_fits(const BattleSetup& b, int players); // launcher_link.cpp: at START, for the room as it is
 bool netplay_active();
 // the ping chip (display only): this machine's round trip to each other player of the session, in ms (-1 not
 // known: no answer yet, or an older build), renewed about once a second. via: 0 direct, 1 through the host,
@@ -397,6 +417,24 @@ struct PingInfo {
     bool stall[6] = {}, there[6] = {};
 };
 PingInfo netplay_pings();
+// the player list (display only): every player of the session in player order, with the nickname it chose
+// (teambuddies.ini nickname; "Player N" when it chose none: named false) and this machine's round trip to it as the
+// ping chip has it (ms -1: not known, and always for this machine's own player without a referee; with the match
+// server as input referee: each player's round trip to the server, this machine's own too). host: player 1, who
+// made the room; out: it left or lost its connection (renewed with the pings, about once a second). count 0: no
+// session. Any thread.
+struct NetPlayer {
+    char name[16] = {};
+    bool named = false, me = false, host = false, out = false, stall = false;
+    int ms = -1;
+    u8 via = 0; // as PingInfo's
+};
+struct NetPlayers {
+    int count = 0, me = 0;
+    bool referee = false;
+    NetPlayer p[6];
+};
+NetPlayers netplay_players();
 bool netplay_rushing();       // a frame run to catch up with the input referee: unpaced
 double netplay_ref_hz();      // the input referee's clock in Hz (its tick), 0 without one: online pacing
 bool netplay_warping();       // a session's first frames: run unseen, unpaced and silent up to BATTLE SELECT
@@ -414,6 +452,7 @@ struct LobbyInfo {
     int slots = 4;                      // how many players the room takes
     int ping[6] = {-1, -1, -1, -1, -1, -1}; // ms, -1 unknown
     int slot[6] = {};                   // LobbySlot
+    std::string name[6];                // nicknames ("" = none chosen, or not known yet)
     bool can_start = false;             // the host may press START
 };
 LobbyInfo netplay_lobby();     // a copy, any time

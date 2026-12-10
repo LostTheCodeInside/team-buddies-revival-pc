@@ -217,6 +217,13 @@ BUILDS = {
         },
         # players + 170: the players table (USA 800BA764 -> 800BCC58) + 0xAA
         "move_imm_overrides": {(0, -22514): -13054},
+        # entry hooks of this build alone (its LNG overlay, the language screen, has no USA counterpart): written at
+        # the end of k_entry_hooks as they are, European addresses
+        "entry_hooks": [
+            "    // the language screen (LNG's main, called by the boot): with a language set (rt_language) it is not shown; the",
+            "    // choice goes where that screen keeps it (the word its last store writes), and is its answer too",
+            '    {"LNG", 0x800C4250u, "if (rt_language() >= 0) { c->r[2] = (u32)rt_language(); mem_write32(0x8004CEF8u, c->r[2]); return; }"},',
+        ],
     },
     "SCES_019.23": {
         "code": "SCES-01923", "name": "region_sces01923",
@@ -235,9 +242,11 @@ BUILDS = {
             0x800198E4: 0x800198E4, 0x800198E8: 0x800198E8,
         },
         "move_imm_overrides": {(0, -22514): -13534},   # players + 170: the players table (800BCA78 here) + 0xAA
+        # its language screen (En/Fr/De) is not checked yet: it shows, whatever the launcher's language setting
+        "entry_hooks": [],
     },
 }
-CODE_OVERRIDES, DATA_OVERRIDES, MOVE_IMM_OVERRIDES = {}, {}, {}   # the build at hand's (main)
+CODE_OVERRIDES, DATA_OVERRIDES, MOVE_IMM_OVERRIDES, ENTRY_HOOKS = {}, {}, {}, []   # the build at hand's (main)
 IMG_RANGES = {"EXE": (0x80014DEC, 0x80038F28), "SYS": (0x80038F28, 0x8004F420), "ENG": (0x8004F420, 0x800C1D4C),
               "MNU": (0x800C1D4C, 0x800CF3C4), "ROT": (0x800C1D4C, 0x800CDA8C), "MPLR": (0x800C1D4C, 0x800C2C00),
               "GAME": (0x800C1D4C, 0x80118350), "TUTO": (0x80118350, 0x8011BFD4)}
@@ -367,12 +376,16 @@ def tables():
            "// (region_usa.inc) with every address and immediate carried over to that build by tools/region_pal.py, from the",
            "// matcher's maps of the two builds. Lines marked CHECK were not confirmed instruction by instruction.", ""]
     entry = re.compile(r'^(\s*)\{"(EXE|SYS|ENG|MNU|ROT|MPLR|GAME|TUTO)", 0x(80[0-9A-F]{6})u(.*)$')
-    in_moves = in_keep = in_imm = False
+    in_moves = in_keep = in_imm = in_entry = False
     moves_img = None
     for line in src[4:]:   # after the USA header
         s = line
+        if s.startswith("static Hook k_entry_hooks[]"):
+            in_entry = True
         if s.strip().startswith("};"):   # the end of a table
-            in_moves = in_keep = in_imm = False
+            if in_entry:
+                out.extend(ENTRY_HOOKS)
+            in_moves = in_keep = in_imm = in_entry = False
             out.append(s)
             continue
         if s.startswith("static Move k_moves[]"):
@@ -496,6 +509,7 @@ def main():
     CODE_OVERRIDES.update(b["code_overrides"])
     DATA_OVERRIDES.update(b["data_overrides"])
     MOVE_IMM_OVERRIDES.update(b["move_imm_overrides"])
+    ENTRY_HOOKS.extend(b["entry_hooks"])
     U, P = images(Disc(bin_of(usa_cue))), images(pal_disc)
     FU, FP = funcs(f"{usa_gen}/functions.txt"), funcs(f"{pal_gen}/functions.txt")
     code, data_counts, mismatch, ok_pairs = match(U, P, FU, FP)

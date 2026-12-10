@@ -172,6 +172,9 @@ static Hook k_entry_hooks[] = {
     // online: a mark on the radar (2 players, 3 or more); the other players' units are left out (online_view.cpp)
     {"ENG", 0x8008AFC8u, "online_radar_mark(c->r[31], c->r[7]);"},
     {"ENG", 0x8008B518u, "online_radar_mark(c->r[31], c->r[5]);"},
+    // the language screen (LNG's main, called by the boot): with a language set (rt_language) it is not shown; the
+    // choice goes where that screen keeps it (the word its last store writes), and is its answer too
+    {"LNG", 0x800C4250u, "if (rt_language() >= 0) { c->r[2] = (u32)rt_language(); mem_write32(0x8004CEF8u, c->r[2]); return; }"},
 };
 static Hook k_call_hooks[] = {
     {"ENG", 0x800707A0u, "if (g_six || six_hill()) six_spawn(c);"},

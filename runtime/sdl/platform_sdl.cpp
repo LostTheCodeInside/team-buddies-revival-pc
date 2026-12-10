@@ -196,6 +196,16 @@ void platform_present_movie(const u32* rgba, int w, int h, int stride, bool enab
 
 void platform_reshow(bool shot) { sdl_reshow(shot); }
 
+void platform_show_window() {
+    if (!s_window) return;
+    SDL_ShowWindow(s_window);
+    SDL_RaiseWindow(s_window);
+    if (g_settings.display != DISPLAY_WINDOW) { // fullscreen waited for the window to show
+        s_full_mode = g_settings.display;
+        set_fullscreen(true);
+    }
+}
+
 void platform_hold_frame() {
     sdl_submit(false); // the frame's drawing goes to the GPU as a present would send it
     platform_frame_pace();
@@ -407,7 +417,8 @@ bool platform_init() {
          SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
     map_keys();
     if (!hidden) {
-        s_window = SDL_CreateWindow("Team Buddies", g_settings.window_w, g_settings.window_h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        s_window = SDL_CreateWindow("Team Buddies", g_settings.window_w, g_settings.window_h,
+                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (launcher_background() ? SDL_WINDOW_HIDDEN : 0));
         if (!s_window) { plog("sdl: no window (%s)\n", SDL_GetError()); return false; }
         if (!tb_set_app_icon(s_window)) plog("sdl: no window icon (%s)\n", SDL_GetError());
         // a window larger than the screen's free area (a 1600 x 900 window on a 1440 x 900 laptop) gets smaller,
@@ -427,7 +438,7 @@ bool platform_init() {
         plog("hidden test run: no window, no sound\n");
     }
     sdl_present_init(); // the GPU device and the window's swapchain; without one, frames are only screenshots
-    if (!hidden && g_settings.display != DISPLAY_WINDOW) {
+    if (!hidden && g_settings.display != DISPLAY_WINDOW && !launcher_background()) {
         s_full_mode = g_settings.display;
         set_fullscreen(true);
     }

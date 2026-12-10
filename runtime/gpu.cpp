@@ -192,7 +192,7 @@ void gpu_vblank() {
         // a session, up to the ONLINE screen; a fast load: most frames)
         // a frame run to catch up with the input referee: not shown either (a PC too slow to draw every
         // frame shows fewer pictures and stays with the others)
-        if (netplay_warping() || netplay_rushing() || platform_restart_hidden() || platform_loading_hold()) {
+        if (netplay_warping() || netplay_rushing() || platform_restart_hidden() || platform_loading_hold() || launcher_background()) {
             g_renderer->flush();
             platform_hold_frame();
             held = true;

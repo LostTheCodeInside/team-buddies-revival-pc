@@ -146,6 +146,7 @@ const FpsOverlay* fps_overlay(int window_h) {
 const FpsOverlay* ping_overlay(int window_w, int window_h) {
     if (!g_settings.show_ping || window_w <= 0 || window_h <= 0 || !netplay_active()) return nullptr;
     if (online_flow_party()) return nullptr; // BATTLE SELECT / TEAM SELECT use that corner (six players: 5 lines)
+    if (hud_modern_panel()) return nullptr;  // the modern HUD's player list shows the pings
     const PingInfo pi = netplay_pings();
     std::vector<std::string> lines;
     std::vector<u32> colors;
