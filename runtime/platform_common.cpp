@@ -628,6 +628,8 @@ bool bind_key_held(int a) {
     return false;
 }
 
+int platform_input_frame() { return s_input_frame; }
+
 void poll_input() {
     for (int p = 0; p < 8; p++) { g_pads[p].buttons = 0; g_pads[p].connected = false; g_pads[p].lx = g_pads[p].ly = g_pads[p].rx = g_pads[p].ry = 0x80; }
     g_pads[0].connected = true; // keyboard is always player 1

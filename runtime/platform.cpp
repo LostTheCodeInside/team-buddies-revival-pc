@@ -62,6 +62,17 @@ bool plat_key(int k) {
     return k >= 0 && k < KEY_COUNT && (GetAsyncKeyState(key_info(k).vk) & 0x8000) != 0;
 }
 
+bool plat_mouse(int& x, int& y, bool& left) {
+    POINT pt;
+    RECT r;
+    if (!s_focus || !s_hwnd || !GetCursorPos(&pt) || !ScreenToClient(s_hwnd, &pt) || !GetClientRect(s_hwnd, &r)) return false;
+    if (pt.x < 0 || pt.y < 0 || pt.x >= r.right || pt.y >= r.bottom) return false; // not over the picture
+    x = pt.x;
+    y = pt.y;
+    left = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
+    return true;
+}
+
 static void resize_swapchain();
 static void set_exclusive(bool on);
 static bool s_exclusive;          // DXGI exclusive fullscreen requested (display = fullscreen)

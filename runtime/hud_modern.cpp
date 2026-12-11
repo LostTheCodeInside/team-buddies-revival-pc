@@ -602,3 +602,43 @@ int hud_modern_overlays(int ww, int wh, const FpsOverlay** out) {
     }
     return n;
 }
+
+// ---------------------------------------------------------------- the battle's MENU button (online_pause.cpp)
+// "MENU" in the HUD's letters and outline, on a backdrop like the player list's, just above the health and ammo
+// (bottom left; where the modern HUD puts them, also with hud_style = original). Yellow while the pointer is on it.
+static Canvas s_menu_btn;
+static FpsOverlay s_menu_ov;
+static int s_menu_k = -1, s_menu_hot = -1;
+
+const FpsOverlay* hud_modern_menu_button(int ww, int wh, bool hot) {
+    if (ww <= 0 || wh <= 0) return nullptr;
+    double vw, vh;
+    picture_size(ww, wh, 240, vw, vh);
+    const int px0 = (int)std::floor((ww - vw) / 2), py0 = (int)std::floor((wh - vh) / 2);
+    const int k = unit(vh), f = 2 * k, margin = 12 * k, pad = 4 * k;
+    if (k != s_menu_k || (int)hot != s_menu_hot) {
+        s_menu_k = k;
+        s_menu_hot = hot;
+        const int tw = (text_w("MENU") + 4) * f, th = (PIXEL_CAP + 4) * f;
+        s_menu_btn.w = tw + 2 * pad;
+        s_menu_btn.h = th + 2 * pad - 2 * f;
+        s_menu_btn.px.assign((size_t)s_menu_btn.w * s_menu_btn.h, 0);
+        const int radius = 6 * k;
+        for (int y = 0; y < s_menu_btn.h; y++)
+            for (int x = 0; x < s_menu_btn.w; x++) {
+                const int dx = std::max({0, radius - x, x - (s_menu_btn.w - 1 - radius)}),
+                          dy = std::max({0, radius - y, y - (s_menu_btn.h - 1 - radius)});
+                if (dx * dx + dy * dy <= radius * radius) s_menu_btn.px[(size_t)y * s_menu_btn.w + x] = premul(0, 0, 0, hot ? 140 : 80);
+            }
+        s_menu_btn.text("MENU", pad, pad - f, f, hot ? 0xFFD84A : 0xFFFFFF);
+        s_menu_ov.rgba = s_menu_btn.px.data();
+        s_menu_ov.w = s_menu_btn.w;
+        s_menu_ov.h = s_menu_btn.h;
+        s_menu_ov.version++;
+    }
+    // above the health and ammo: their block's top (two rows of 32-pixel icons) as hud_modern_overlays puts it
+    const int icon = 32 * k, gap = 2 * k, left_h = 2 * icon + gap * 2 + 2 * k;
+    s_menu_ov.x = px0 + margin - 2 * k;
+    s_menu_ov.y = py0 + (int)vh - margin - left_h + 3 * k - 3 * k - s_menu_btn.h;
+    return &s_menu_ov;
+}
