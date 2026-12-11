@@ -421,7 +421,8 @@ BattleSetup netplay_battle();                  // the session's
 // the host's rules for an online match, the same on every machine (they come with START): radar 0 = none, 1 = the map
 // and every team's base, no one else's units (the default), 2 = everything the game draws on it; stats: the player
 // list shows the others' health and buddies too (default: only this machine's own). Drawing only.
-struct MatchRules { u8 radar = 1, stats = 0; };
+// referee: the host asks the match server to be the input referee (only the host's counts; not sent to the others)
+struct MatchRules { u8 radar = 1, stats = 0, referee = 0; };
 void netplay_set_rules(const MatchRules& r); // this machine's choice for a room it hosts (before START)
 MatchRules netplay_rules();                  // the session's (offline: the defaults)
 bool launcher_battle_fits(const BattleSetup& b, int players); // launcher_link.cpp: at START, for the room as it is
@@ -490,6 +491,10 @@ struct LobbyInfo {
 LobbyInfo netplay_lobby();     // a copy, any time
 void netplay_lobby_start();    // the host: START
 bool netplay_emote(int what);  // quick chat 1..4 (GG, WAIT, GO, THANKS); false: not in a room or a session
+bool netplay_chat(const char* text); // typed chat (printable ASCII, up to 80); false: not in a room or a session
+// what was said in the room or the session (typed and quick chat, this machine's too), oldest first, for the launcher:
+// "PLAYER KIND HEX" (player 0..5, kind 0 typed / 1 quick, the text in hex); false: nothing new
+bool netplay_chat_take(std::string& line);
 void netplay_lobby_leave();    // BACK: leave the waiting room (or dismiss its error)
 bool netplay_leave(const char* reason = ""); // leave the session: the game restarts offline (reason: what the
                                              // others are told, "" = this player left); false: nothing to leave

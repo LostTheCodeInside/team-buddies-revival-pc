@@ -85,6 +85,10 @@ struct Settings {
     // player list shows the other players' health and buddies
     int online_radar = 1;
     bool online_stats = false;
+    // a room this machine hosts through the match server: the server decides every frame's inputs (the input referee).
+    // On by default, as before this setting; off: no frame waits for the server, for players far from it (about 300 ms
+    // away they are dropped)
+    bool online_referee = true;
     // matchmaking server for Quick Match and room codes (host[:port], port 7847 by default; empty = none):
     // the project's public tbmatch (server/)
     std::string match_server = "185.128.227.91";

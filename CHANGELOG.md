@@ -25,6 +25,7 @@
 - Online: the other players see the host's battle as it is picked (PROTO 25).
 - Editor page in the launcher: downloads the signed level editor, runs it in the browser, Edit on custom levels.
 - Online on the European disc: each player sees the game's text in their own language (pixel font).
+- Online: chat in the waiting room and in battle (PROTO 26).
 
 ### Changed
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
@@ -32,6 +33,7 @@
 - Online: the disc's levels are part of the disc check, so edited discs don't meet the original.
 - Loads are quicker: the drive reads the game's data 8 times as fast (PROTO 24).
 - build.bat also builds the European disc's game (TeamBuddiesEU).
+- Online: the host can turn the server's input referee off (online_referee); it stays on by default.
 
 ## 0.11.0 - 2026-12-08
 

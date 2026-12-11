@@ -185,6 +185,22 @@ namespace {
 SOCKET s_link = INVALID_SOCKET;
 BattleCatalog s_cat;
 std::string s_bye;
+bool s_chat_new = false; // a chat line came since room_chat_new() last asked
+std::vector<RoomChat> s_chat; // the room's chat so far (the last CHAT_KEPT lines)
+const size_t CHAT_KEPT = 50;
+void take_chat(const char* s) { // "PLAYER KIND HEX"
+    RoomChat c;
+    char hex[200] = {};
+    if (sscanf(s, "%d %d %199s", &c.player, &c.kind, hex) != 3 || c.player < 0 || c.player > 5) return;
+    for (size_t i = 0; hex[i] && hex[i + 1] && c.text.size() < 80; i += 2) {
+        const char two[3] = {hex[i], hex[i + 1], 0};
+        const int ch = (int)strtol(two, nullptr, 16);
+        if (ch >= ' ' && ch <= '~') c.text += (char)ch;
+    }
+    if (c.text.empty()) return;
+    s_chat.push_back(c);
+    if (s_chat.size() > CHAT_KEPT) s_chat.erase(s_chat.begin());
+}
 
 std::vector<std::string> split(const std::string& s, char sep) {
     std::vector<std::string> out;
@@ -263,11 +279,14 @@ void room_battles_feed(const char* line) { // test harness (the launcher's snaps
     else if (strncmp(line, "TBPACKS 1 ", 10) == 0) take_packs(line + 10);
 }
 std::string room_bye() { return s_bye; }
+const std::vector<RoomChat>& room_chat() { return s_chat; }
+bool room_chat_new() { const bool n = s_chat_new; s_chat_new = false; return n; }
 
 int room_link_open() {
     room_link_close();
     s_cat = BattleCatalog();
     s_bye.clear();
+    s_chat.clear();
 #ifdef _WIN32
     WSADATA wd;
     if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) return 0;
@@ -308,6 +327,7 @@ bool room_link_poll(RoomView& v) {
         if (strncmp(buf, "TBTEXT 1 ", 9) == 0) { take_text(buf + 9); continue; }
         if (strncmp(buf, "TBPACKS 1 ", 10) == 0) { take_packs(buf + 10); continue; }
         if (strncmp(buf, "TBBYE 1 ", 8) == 0) { s_bye = buf + 8; continue; }
+        if (strncmp(buf, "TBCHAT 1 ", 9) == 0) { take_chat(buf + 9); s_chat_new = true; continue; }
         if (strncmp(buf, "TBROOM 1 ", 9) != 0) continue;
         line = buf;
         s_game = from;
