@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 - 2026-12-11
 
 ### Added
 - Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
@@ -29,7 +29,7 @@
 - New battle menu (START or MENU), usable with the mouse; online it holds this PC's music and effects volume.
 - Custom levels: their own battle music (music.mp3 in the .tbmap, decoded with dr_mp3).
 - tools/build_clangcl.sh builds the Windows programs on Linux (clang-cl, xwin), for testing; releases stay MSVC.
-- Linux: a package with no game in it; drag your .cue onto the launcher to build the game from your disc.
+- Linux: tools/package_linux_kit.sh makes a package with no game in it; drag your .cue onto its launcher to build the game from your disc (docs/BUILDING.md).
 - Online: each player's nickname over the buddy they steer.
 - Modern HUD: build boxes at the top right pick what your team builds and turn free build on or off.
 - Custom levels: their own crate zone settings (PROTO 28).
