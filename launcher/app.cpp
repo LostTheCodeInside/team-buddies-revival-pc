@@ -2533,6 +2533,8 @@ struct MapRow {
     std::wstring made_from;   // the game's level it was made from (the base map's when it doesn't say)
     long long bytes = 0, level = 0;
     int pictures = 0;
+    bool host = false;        // a copy from a host: <id>-<16 lower-case hex digits>.tbmap, the digits its bytes' hash
+    std::filesystem::file_time_type time{};
 };
 static std::vector<MapRow> s_maps;
 static int s_maps_confirm = -1;   // the row whose Remove waits for its second click
@@ -2569,6 +2571,26 @@ static MapRow map_row(const std::wstring& path, const std::wstring& file) {
     if (!read_all(path, bytes, tbmap::MAX_PACKAGE_BYTES)) err = "can't be read, or it is over " + std::to_string(tbmap::MAX_PACKAGE_BYTES >> 20) + " MB";
     else tbmap::parse(bytes, plat::to_utf8(file), m, err);
     r.bytes = (long long)bytes.size();
+    const size_t fn = file.size();   // the game's rule (runtime/cdrom.cpp from_host)
+    if (fn >= 23 && !file.compare(fn - 6, 6, L".tbmap") && file[fn - 23] == L'-' && !bytes.empty()) {
+        unsigned long long h = 0;
+        bool hex = true;
+        for (size_t i = fn - 22; i < fn - 6; i++) {
+            const wchar_t c = file[i];
+            hex = hex && ((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'));
+            h = h << 4 | (unsigned long long)(c <= L'9' ? c - L'0' : c - L'a' + 10);
+        }
+        r.host = hex && tbmap::fnv(bytes.data(), bytes.size()) == h;
+    }
+    if (r.host) {
+        std::error_code ec;
+#ifdef _WIN32
+        r.time = std::filesystem::last_write_time(std::filesystem::path(path), ec);
+#else
+        r.time = std::filesystem::last_write_time(std::filesystem::path(plat::to_utf8(path)), ec);
+#endif
+        if (ec) r.time = std::filesystem::file_time_type::min();
+    }
     r.ok = err.empty();
     r.err = plat::from_utf8(err);
     r.name = plat::from_utf8(m.name.empty() ? plat::to_utf8(file) : m.name);
@@ -2591,18 +2613,13 @@ static void maps_scan() {
     s_maps.clear();
     s_maps_confirm = -1;
     for (const std::wstring& f : plat::list_files(maps_dir(), L".tbmap")) s_maps.push_back(map_row(maps_dir() + f, f));
-    // of two packages with one id the game keeps the first (runtime/cdrom.cpp cd_packs: this machine's own in file
-    // name order, then the copies from a host, <id>-<16 hex digits>.tbmap): the other shows as left out
-    auto from_host = [](const std::wstring& f) {
-        const size_t n = f.size();
-        if (n < 23 || f.compare(n - 6, 6, L".tbmap") || f[n - 23] != L'-') return false;
-        for (size_t i = n - 22; i < n - 6; i++)
-            if (!iswxdigit(f[i])) return false;
-        return true;
-    };
-    std::sort(s_maps.begin(), s_maps.end(), [&](const MapRow& a, const MapRow& b) {
-        const bool ha = from_host(a.file), hb = from_host(b.file);
-        return ha != hb ? hb : a.file < b.file;
+    // of two packages with one id the game keeps the first (runtime/cdrom.cpp cd_packs): this machine's own in the
+    // order of their names' UTF-8 bytes (the game's list_files, the same on every system), then the copies from a
+    // host, the newest first. The other shows as left out
+    std::stable_sort(s_maps.begin(), s_maps.end(), [](const MapRow& a, const MapRow& b) { return plat::to_utf8(a.file) < plat::to_utf8(b.file); });
+    std::stable_sort(s_maps.begin(), s_maps.end(), [](const MapRow& a, const MapRow& b) {
+        if (a.host != b.host) return b.host;
+        return a.host && a.time > b.time;
     });
     for (size_t i = 0; i < s_maps.size(); i++)
         for (size_t j = 0; j < i && s_maps[i].ok; j++)
@@ -2667,8 +2684,9 @@ static long long s_ed_server, s_ed_job;      // editor_server.py; prepare.py or 
 static int s_ed_port, s_ed_tries;
 static std::string s_ed_token;               // editor_server.py's token for this start (TB_EDITOR_TOKEN): no other page
                                              // or program on this machine talks to it without it; never in an address
-static std::vector<std::string> s_ed_keys;   // the page's keys (TB_EDITOR_KEYS), one each time it is opened: the server
-                                             // takes each once and swaps it for the token's cookie
+// the page's keys (TB_EDITOR_KEYS_FILE): one line added each time the page is opened; the server reads the file at
+// each ?key=, takes a key once and swaps it for the token's cookie. The server and its token stay as they are
+static std::wstring ed_keys_file();
 static unsigned long long s_ed_since;
 static std::string s_ed_open;                // the page to open once the server is up
 static std::vector<std::string> s_ed_map;    // tb_tbmap.py's arguments for the map to open: --import <file> or --new ...
@@ -2678,11 +2696,13 @@ static std::wstring s_ed_map_name;           // the open map's name
 static std::atomic<int> s_ed_latest_state{0}; // the newest release: 0 not asked, 1 asking, 2 known
 static std::wstring s_ed_latest;
 static const int kEdPort = 8790;             // the first port tried
-// The oldest editor this launcher runs: older ones had no key for the page (v0.1.2, anyone could post to it) or let a
-// request name a level outside the data folder (v0.1.3). An older one installed is replaced before a map opens.
-static const wchar_t* const kEditorMin = L"v0.1.4";
+// The oldest editor this launcher runs: older ones had no token (v0.1.2, anyone could post to it), let a request
+// name a level outside the data folder (v0.1.3) or another level than the open map (v0.1.4, which also has no keys
+// file). An older one installed is replaced before a map opens.
+static const wchar_t* const kEditorMin = L"v0.1.5";
 
 static std::wstring ed_root() { return s_dir + L"leveleditor" + plat::kSep; }
+static std::wstring ed_keys_file() { return ed_root() + L"keys.txt"; }
 static std::wstring ed_work() { return ed_root() + L"work"; }   // the open custom map's edit: made again at each open
 static std::wstring ed_data() { return ed_root() + L"data" + plat::kSep + (s_disc.code.empty() ? L"disc" : s_disc.code); }
 static std::wstring ed_tool(const wchar_t* name) {
@@ -2857,20 +2877,15 @@ static std::wstring ed_log_tail(const std::wstring& log, float* share = nullptr)
 }
 static bool s_ed_ready; // prepare.py done in this run of the launcher: opening a map needs only the map
 static bool s_ed_test; // test harness (TB_EDITOR_TEST): the address goes to the update log, not to a browser
-static void ed_start_server();
+static std::string ed_new_token();
 static void ed_open_browser() {
-    // a key good once in the address (not the token): the server swaps it for its cookie, so the address left in the
-    // browser's history opens nothing. Every key used: the server again with new ones, which opens the page once up
-    if (s_ed_keys.empty()) {
-        plat::bg_stop(s_ed_server);
-        s_ed_server = 0;
-        s_ed_tries = 0;
-        ed_start_server();
-        ed_timer(true);
-        return;
-    }
-    const std::string key = s_ed_keys.back();
-    s_ed_keys.pop_back();
+    // a new key, good once, in the address (not the token): the server swaps it for its cookie, so the address left
+    // in the browser's history opens nothing
+    const std::string key = ed_new_token();
+    FILE* f = plat::open_file(ed_keys_file(), "ab");
+    const bool ok = f && fputs((key + "\n").c_str(), f) >= 0;
+    if (f && fclose(f) != 0) { snack(L"Couldn't write the editor's key"); return; }
+    if (!ok) { snack(L"Couldn't write the editor's key"); return; }
     const std::string q = (s_ed_open.empty() ? "?" : s_ed_open + "&") + "key=" + key;
     const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(s_ed_port) + L"/" + plat::from_utf8(q);
     if (s_ed_test) update_log(L"editor: open %ls", url.c_str());
@@ -2893,16 +2908,14 @@ static void ed_start_server() {
     s_ed = ED_STARTING;
     s_ed_since = plat::ticks_ms();
     s_ed_token = ed_new_token();
-    s_ed_keys.clear();
-    std::string keys;
-    for (int i = 0; i < 16; i++) {
-        s_ed_keys.push_back(ed_new_token());
-        keys += (i ? "," : "") + s_ed_keys.back();
-    }
+    if (FILE* f = plat::open_file(ed_keys_file(), "wb")) fclose(f);   // empty: an earlier server's keys open nothing
+#ifndef _WIN32
+    chmod(plat::to_utf8(ed_keys_file()).c_str(), 0600);
+#endif
     s_ed_server = plat::bg_start(ed_python(), ed_root(), {plat::to_utf8(ed_tool(L"editor_server.py")), std::to_string(s_ed_port)},
                                  {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_PORT_MAPS=" + plat::to_utf8(maps_dir()),
                                   "TB_EDITOR_WORK=" + plat::to_utf8(ed_work()), "TB_EDIT_LEVEL=" + s_ed_entry,
-                                  "TB_EDITOR_TOKEN=" + s_ed_token, "TB_EDITOR_KEYS=" + keys},
+                                  "TB_EDITOR_TOKEN=" + s_ed_token, "TB_EDITOR_KEYS_FILE=" + plat::to_utf8(ed_keys_file())},
                                  ed_root() + L"server.log");
     if (!s_ed_server) ed_fail(L"couldn't start the editor's Python");
 }

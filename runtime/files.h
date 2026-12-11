@@ -1,5 +1,6 @@
 // files.h - the few file-system calls the saves, the ini and the disc search need, on Windows and POSIX.
 #pragma once
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -13,7 +14,6 @@
 #endif
 #include <windows.h>
 #else
-#include <algorithm>
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
@@ -121,7 +121,7 @@ inline std::vector<std::string> list_files(const std::string& dir, const char* e
         if (file_exists(dir + "/" + e->d_name)) out.push_back(e->d_name);
     }
     closedir(d);
-    std::sort(out.begin(), out.end()); // readdir has no order; Windows lists NTFS folders sorted
 #endif
+    std::sort(out.begin(), out.end()); // by their bytes, the same on every system (readdir has no order, FAT neither)
     return out;
 }

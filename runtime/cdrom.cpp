@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <filesystem>
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -793,21 +794,60 @@ void cd_dat_load(u32 n) {
         }
 }
 
-// a level that came from a host: <id>-<16 hex digits>.tbmap (cd_session_pack)
-static bool from_host(const std::string& path) {
+// A level that came from a host, as cd_session_pack writes it: <id>-<16 lower-case hex digits>.tbmap, the digits the
+// hash of the file's bytes (tbmap::fnv). A player's own file that only has such a name is not one, and is never
+// removed here.
+static bool host_name(const std::string& path, u64& hash) {
     const size_t n = path.size();
     if (n < 23 || path.compare(n - 6, 6, ".tbmap") || path[n - 23] != '-') return false;
-    for (size_t i = n - 22; i < n - 6; i++)
-        if (!isxdigit((unsigned char)path[i])) return false;
+    hash = 0;
+    for (size_t i = n - 22; i < n - 6; i++) {
+        const char c = path[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        hash = hash << 4 | (u64)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
     return true;
+}
+static bool from_host(const std::string& path, const std::vector<u8>& bytes) {
+    u64 hash;
+    return !bytes.empty() && host_name(path, hash) && tbmap::fnv(bytes.data(), bytes.size()) == hash;
+}
+// a package's bytes (empty: it cannot be read, or it is bigger than a package may be)
+static std::vector<u8> pack_bytes(const std::string& path) {
+    std::vector<u8> bytes;
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        _fseeki64(f, 0, SEEK_END);
+        const long long n = _ftelli64(f);
+        _fseeki64(f, 0, SEEK_SET);
+        if (n > 0 && n <= (long long)tbmap::MAX_PACKAGE_BYTES) {
+            bytes.resize((size_t)n);
+            if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) bytes.clear();
+        }
+        fclose(f);
+    }
+    return bytes;
 }
 
 static void cd_packs() {
     const std::string dir = maps_dir();
     std::vector<std::string> files = tbmap::list(dir);
     if (files.empty()) return;
-    // levels that came from a host after this machine's own: of two with one id, its own is the one kept
-    std::stable_partition(files.begin(), files.end(), [&](const std::string& f) { return !from_host(f); });
+    // This machine's own levels first, in the order of their names (list_files: by bytes, on every system); then the
+    // copies from a host, the newest first. Of two with one id the first is kept: a level of its own before a host's
+    // copy, and of a host's level the copy that came last. The launcher's Maps page orders them the same way.
+    struct Copy { std::string path; std::filesystem::file_time_type time; };
+    std::vector<Copy> copies;
+    files.erase(std::remove_if(files.begin(), files.end(), [&](const std::string& f) {
+        u64 hash;
+        if (!host_name(f, hash) || !from_host(f, pack_bytes(f))) return false;
+        std::error_code ec;
+        copies.push_back({f, std::filesystem::last_write_time(std::filesystem::path(f), ec)});
+        if (ec) copies.back().time = std::filesystem::file_time_type::min();
+        return true;
+    }), files.end());
+    std::stable_sort(copies.begin(), copies.end(), [](const Copy& a, const Copy& b) { return a.time > b.time; });
+    const size_t own = files.size();
+    for (const Copy& c : copies) files.push_back(c.path);
     if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
         plog("cd: custom levels are not supported on this disc yet: %zu left out\n", files.size());
         return;
@@ -818,27 +858,20 @@ static void cd_packs() {
     memcpy(s_pack_head, raw, 24);
     s_pack_lba = std::max<u32>(s_disc_sectors + 150, s_dat + (s_dat_size + 2047) / 2048 + 150);
     u32 lba = s_pack_lba;
-    for (const std::string& path : files) {
-        std::vector<u8> bytes;
-        if (FILE* f = fopen(path.c_str(), "rb")) {
-            _fseeki64(f, 0, SEEK_END);
-            const long long n = _ftelli64(f);
-            _fseeki64(f, 0, SEEK_SET);
-            if (n > 0 && n <= (long long)tbmap::MAX_PACKAGE_BYTES) {
-                bytes.resize((size_t)n);
-                if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) bytes.clear();
-            }
-            fclose(f);
-        }
+    for (size_t i = 0; i < files.size(); i++) {
+        const std::string& path = files[i];
+        const std::vector<u8> bytes = pack_bytes(path);
         Pack p;
         std::string err;
         if (bytes.empty()) err = "cannot read it, or it is bigger than " + std::to_string(tbmap::MAX_PACKAGE_BYTES >> 20) + " MB";
         else tbmap::parse(bytes, path, p.map, err);
+        bool taken = false;   // its id is a level's that is in already
         for (const Pack& q : s_packs)
-            if (err.empty() && q.map.id == p.map.id) err = "the same id as " + q.map.file;
-        if (!err.empty() && from_host(path) && !bytes.empty()) {
-            // a host's copy that can't be used (its id is one of this machine's own levels, or an older copy of the
-            // same level): it would only be left out at every start, so it goes; the host sends it again if needed
+            if (err.empty() && q.map.id == p.map.id) { err = "the same id as " + q.map.file; taken = true; }
+        if (taken && i >= own && from_host(path, bytes)) {
+            // a host's copy whose id is one of this machine's own levels, or a newer copy's of the same level: it
+            // would be left out at every start, so it goes (the host sends it again if needed). One that cannot be
+            // parsed stays, left out: a newer game may read it
             plog("cd: custom level %s removed: a copy from a host, left out (%s)\n", path.c_str(), err.c_str());
             file_delete(path);
             continue;
@@ -1064,13 +1097,23 @@ void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
             if (!saved || !file_move(part, p.map.file, MOVE_DURABLE)) {
                 file_delete(part);
                 plog("cd: the host's custom level could not be kept in %s (it is used for this session)\n", dir.c_str());
-            } else {   // the copies of an older version of that level from a host go: maps/ keeps one copy an id
-                const std::string mine = p.map.id + tail;
-                for (const std::string& f : list_files(dir, ".tbmap"))
-                    if (f != mine && f.size() == mine.size() && !f.compare(0, p.map.id.size() + 1, p.map.id + "-") && from_host(f)) {
-                        file_delete(dir + PATH_SEP + f);
-                        plog("cd: %s removed: an older copy of the host's level\n", f.c_str());
-                    }
+            } else {
+                // the other copies of that level from a host go (maps/ keeps one copy an id): files that are a host's
+                // copy by their hash, with this id inside, and not a level this game has loaded (that one is still
+                // read, cd_pack_file: it goes at the next start, where the newest copy is the one kept)
+                for (const std::string& f : list_files(dir, ".tbmap")) {
+                    const std::string other = dir + PATH_SEP + f;
+                    u64 h;
+                    if (other == p.map.file || !host_name(other, h)) continue;
+                    bool loaded = false;
+                    for (const Pack& q : s_packs) loaded = loaded || q.map.file == other;
+                    const std::vector<u8> bytes = loaded ? std::vector<u8>() : pack_bytes(other);
+                    tbmap::Map m;
+                    std::string e;
+                    if (!from_host(other, bytes) || !tbmap::parse(bytes, other, m, e) || m.id != p.map.id) continue;
+                    file_delete(other);
+                    plog("cd: %s removed: another copy of the host's level\n", f.c_str());
+                }
             }
             u32 lba = s_pack_lba;
             for (const Pack& q : s_packs) lba = std::max(lba, q.lba + q.sectors);
