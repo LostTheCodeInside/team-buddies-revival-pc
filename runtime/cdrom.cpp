@@ -122,6 +122,7 @@ struct Pack {
     tbmap::Map map;
     u32 lba, sectors;     // where its entries are served: past the end of the disc, one after the other
     std::vector<Served> served;   // the base map's level first, then what format 2 replaces (pack_build)
+    std::vector<u8> levels;       // format 2 "zones": the game's LEVELS.BIN with them (zones_levels), empty none
 };
 static std::vector<Pack> s_packs;
 static std::vector<u32> s_view;               // the packages BATTLE SELECT offers, by index: all of them, or online the
@@ -633,6 +634,74 @@ static bool units_entry() {
     }
     return false;
 }
+// the game's settings of every BATTLE SELECT map, the crate zones' rows among them (a BIND, LEVELS.BIN first). The
+// game reads it as a resource of its own (SYS 8003C378, resource 454), not through the BUDDIES.DAT index, so it is
+// handed to the reader of the zones' settings instead (zones_levels)
+static u32 s_levels_entry;
+static bool levels_entry() {
+    if (s_levels_entry) return true;
+    const u32 n = s_dat_index.size() >= 8 ? (u32)(s_dat_index.size() / 8 - 2) : 0;
+    u8 raw[2352];
+    for (u32 e = dat_layout().levels; e < n; e++) {
+        u32 start;
+        memcpy(&start, &s_dat_index[4 + 8 * (size_t)e], 4);
+        if (read_disc_sector(s_dat + start, raw) && !memcmp(raw + 24, "BIND", 4) && !memcmp(raw + 24 + 8, "LEVELS.BIN", 11)) {
+            s_levels_entry = e;
+            return true;
+        }
+    }
+    return false;
+}
+// LEVELS.BIN with map m's crate zones given their own rows: u16 record count; 0x80 bytes a record (+0x74 the zones'
+// row count, +0x78 the first row); then two tables; then the 40-byte rows. The game's rows are shared between maps, so
+// the package's go after the last one, as the level editor writes them (editor_server.py apply_zonecfg)
+static bool levels_with_zones(std::vector<u8>& lv, int m, const std::vector<std::array<s32, 10>>& zones) {
+    if (lv.size() < 4) return false;
+    u16 nrec;
+    memcpy(&nrec, lv.data(), 2);
+    const size_t tab = 4 + (size_t)nrec * 0x80;
+    if (m < 0 || m >= nrec || lv.size() < tab + 12) return false;
+    u32 n1, n2;
+    memcpy(&n1, &lv[tab], 4);
+    memcpy(&n2, &lv[tab + 4], 4);
+    const size_t rows = tab + 12 + (size_t)n1 * 28 + (size_t)n2 * 4;
+    if (rows > lv.size() || n1 > 4096 || n2 > 4096) return false;
+    const u32 first = (u32)((lv.size() - rows + 39) / 40), count = (u32)zones.size();
+    lv.resize(rows + (size_t)first * 40);
+    for (const auto& z : zones) {
+        const size_t at = lv.size();
+        lv.resize(at + 40);
+        memcpy(&lv[at], z.data(), 40);
+    }
+    memcpy(&lv[4 + (size_t)m * 0x80 + 0x74], &count, 4);
+    memcpy(&lv[4 + (size_t)m * 0x80 + 0x78], count ? &first : &count, 4);
+    return lv.size() <= LEVELS_COPY_BYTES;
+}
+
+// USA ENG 8006DDC8 / European 800702F4 sets up a battle's crate zones from LEVELS.BIN (a1) for the map's record (a0):
+// while a custom level with its own "zones" is picked, a1 becomes a copy with them (LEVELS_COPY), when the game's own
+// copy is the one on the disc (the same bytes for the part the package's was made from)
+void zones_levels(CPU* c) {
+    const u32 k = s_pack_pick.load(std::memory_order_relaxed);
+    if (!k || k > s_packs.size()) return;
+    const Pack& p = s_packs[k - 1];
+    if (p.levels.empty()) return;
+    const u32 m = c->r[4] & 0xFFFFu, at = c->r[5];
+    if (m != (u32)p.map.base) { plog("cd: %s: crate zones asked for record %u, not its map %d: the game's\n", p.map.name.c_str(), m, p.map.base); return; }
+    u16 nrec;
+    memcpy(&nrec, p.levels.data(), 2);
+    const size_t head = 4 + (size_t)nrec * 0x80;
+    for (size_t i = 0; i < head; i += 4)   // the game's copy: the records as on the disc, but this map's two zone words
+        if ((i < 4 + (size_t)m * 0x80 + 0x74 || i >= 4 + (size_t)m * 0x80 + 0x7C) &&
+            mem_read32(at + (u32)i) != *(const u32*)&p.levels[i]) {
+            plog("cd: %s: the game's LEVELS.BIN is not the disc's: its crate zones left as they are\n", p.map.name.c_str());
+            return;
+        }
+    for (size_t i = 0; i < p.levels.size(); i++) mem_write8(LEVELS_COPY + (u32)i, p.levels[i]);
+    c->r[5] = LEVELS_COPY;
+    plog("cd: %s: its own crate zone settings (%zu zones)\n", p.map.name.c_str(), p.map.zones.size());
+}
+
 static void pack_build(Pack& p) {
     p.served.clear();
     p.served.push_back({dat_layout().levels + (u32)p.map.base, p.map.level});
@@ -676,6 +745,15 @@ static void pack_build(Pack& p) {
             if (used < p.map.units.size()) plog("cd: %s: %zu of units/ are not files of the game's unit stats\n", p.map.name.c_str(), p.map.units.size() - used);
             p.served.push_back({s_units_entry + (u32)p.map.base, tbmap::make_bind(files)});
         }
+    }
+    p.levels.clear();
+    if (p.map.has_zones && levels_entry()) {   // the crate zones' settings, given to the game where it reads them
+        std::vector<u8> bind;
+        std::vector<std::pair<std::string, std::vector<u8>>> files;
+        if (dat_entry(s_levels_entry, bind) && bind_files(bind, files) && !files.empty() && files[0].first == "LEVELS.BIN" &&
+            levels_with_zones(files[0].second, p.map.base, p.map.zones))
+            p.levels = files[0].second;
+        else plog("cd: %s: its crate zones' settings left out (the game's LEVELS.BIN is not as expected)\n", p.map.name.c_str());
     }
     for (const auto& r : p.map.rules) {   // entry 0: the battle's mission, once BATTLE SELECT's table is in (maps_table)
         Served e{0, r.second};

@@ -119,6 +119,7 @@ static Patch k_patches[] = {
     {"MNU", 0x800CC0FCu, "c->r[4] << 2", "extra_rec(c->r[4]) << 2"},
     {"MNU", 0x800C9444u, "(u32)mem_read16((c->r[30] - 3182u))", "extra_file((u32)mem_read16((c->r[30] - 3182u)))"},
     {"MNU", 0x800C94F0u, "mem_write16(", "if (g_extra) extra_pick(c); mem_write16("},
+    {"ENG", 0x8006DDD0u, "c->r[16] = c->r[5] + 0u;", "zones_levels(c); c->r[16] = c->r[5] + 0u;"},   // a custom level's crate zones
     {"MNU", 0x800C9E44u, nullptr, "if (g_extra) extra_label(c);"},
     {"EXE", 0x8001A1DCu, "mem_write16(", "if (g_extra) extra_off(); mem_write16("},
     {"SYS", 0x8004253Cu, "mem_write16(", "if (g_extra) extra_off(); mem_write16("},

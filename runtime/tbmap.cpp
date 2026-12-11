@@ -604,6 +604,26 @@ bool parse(const std::vector<u8>& bytes, const std::string& file, Map& out, std:
         }
         if (!ok) { err = "manifest.json: \"crates\" must be 6 pairs of toys [normal, mega], 0 to 179"; return false; }
     }
+    // format 2: the crate zones' settings, LEVELS.BIN rows (docs/TBMAP_FORMAT.md); a rate of 0 with an end crashes the game
+    if (const Json* zs = m.get("zones")) {
+        bool ok = zs->kind == Json::ARR && zs->arr.size() <= 255;
+        for (size_t i = 0; ok && i < zs->arr.size(); i++) {
+            const Json& row = zs->arr[i];
+            ok = row.kind == Json::ARR && row.arr.size() == 10;
+            std::array<s32, 10> r{};
+            for (size_t k = 0; ok && k < 10; k++) {
+                ok = whole_in(row.arr[k], -2147483648.0, 2147483647.0); // the s32 range, on the double: then the cast
+                if (ok) r[k] = (s32)row.arr[k].num;
+            }
+            if (ok && ((r[6] == 0 && r[4] != 0) || (r[7] == 0 && r[5] != 0))) {
+                err = "manifest.json: crate zone " + std::to_string(i + 1) + ": a rate of 0 with an end";
+                return false;
+            }
+            if (ok) out.zones.push_back(r);
+        }
+        if (!ok) { err = "manifest.json: \"zones\" must be a list of at most 255 rows of 10 integers"; return false; }
+        out.has_zones = true;
+    }
     // format 2: {"type": "capture", "players": 4, "rules": 6}, one per battle type
     if (const Json* battles = m.get("battles")) {
         if (battles->kind != Json::ARR || battles->arr.empty() || battles->arr.size() > 4) {
