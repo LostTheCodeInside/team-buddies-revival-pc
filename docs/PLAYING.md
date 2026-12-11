@@ -191,11 +191,15 @@ seconds.
 - Four Fords and The Great Flood can be played by 2 to 6 players.
 - The two boxes at the top right, left of your team's pods (where the game shows its build icon), give your team its
   build instructions with the mouse, as L2 does on the pad. The right one shows the game's picture of what the team
-  builds now (a crate when nothing); a click opens a row of every picture the map has, and a click on one taps L2
-  for you until the team is on it. The left one is the game's free build globe (L2 held), dimmed under a "no" sign
-  while free build is off; a click turns it on or off. Turning it on leaves nothing chosen and turning it off picks
-  the first item, as the pad does. Pressing L2 yourself cancels the taps still to come. While the battle's menu is
-  open the boxes are hidden and the game's own icon shows.
+  builds now (a crate when nothing); a click opens a row of every picture the map has, and a click on one sets it
+  at once, without going through the others as L2 does: the game's own picture of it floats over the stacking pad,
+  as after an L2 tap (online it travels with your input, so everyone's game does the same in the same frame). The left one is the game's free build globe (L2 held), dimmed under a "no" sign
+  while free build is off; a click turns it on or off (the game's globe floats over the pad, as when L2 is held),
+  and picking an item turns it off. L2 on the pad works as in
+  the game. While the battle's menu is
+  open the boxes are hidden. With the modern HUD the game's own build icon is never shown, and your team's pods (a
+  capsule a buddy, filled as far as its health, the marker under the one you steer) are drawn again from the game's
+  own pictures, crisp, at the top right by the HUD's margin.
 - Over the buddy each player steers, everyone sees that player's nickname (your own in yellow).
 - START (or the MENU button above health and ammo) in a battle does not pause the game: it opens the menu only on
   your screen (CONTINUE, EFFECTS and MUSIC for your PC's sound, LEAVE MATCH) and the battle goes on for everyone,

@@ -156,6 +156,15 @@ static Patch k_patches[] = {
     // online: the radar's mark functions (entry hooks below) before they return
     {"ENG", 0x8008B50Cu, nullptr, "online_radar_mark_end();"},
     {"ENG", 0x8008B7D4u, nullptr, "online_radar_mark_end();"},
+    // hud_style = modern: the battle HUD's routines just before they return, and the text a number was formatted into
+    // (hud_source.cpp; their entries are in k_entry_hooks)
+    {"ENG", 0x8007BF9Cu, nullptr, "hud_src_leave(HUD_SRC_ICON);"},
+    {"ENG", 0x8007C5CCu, nullptr, "hud_src_leave(HUD_SRC_PODS);"},
+    {"ENG", 0x80094170u, nullptr, "hud_src_leave(HUD_SRC_STATS);"},
+    {"ENG", 0x80094BECu, nullptr, "hud_src_leave(HUD_SRC_STATS_ICON);"},
+    {"ENG", 0x8009459Cu, nullptr, "hud_src_leave(HUD_SRC_TIMER);"},
+    {"ENG", 0x8009456Cu, nullptr, "hud_src_text(c->r[29] + 24u);"},
+    {"ENG", 0x80094444u, nullptr, "hud_src_text(c->r[16] + 40u);"},
     // Placed units (PLD block 6): the pool of buddies, humans and mechs a level places (types 7, 8, 10, 13, 18, 35,
     // 46-48, 51-53, 56, 57; GAME 800E0F5C: 9 places of 904 bytes at 8010E090) has NPC_PLACES at NPC_UNITS (rec.h), in
     // every build, for custom levels with many: its base in the 10 functions that find a unit from its place, the cap
@@ -212,6 +221,13 @@ static Hook k_entry_hooks[] = {
     // online: a mark on the radar (2 players, 3 or more); the other players' units are left out (online_view.cpp)
     {"ENG", 0x8008AFC8u, "online_radar_mark(c->r[31], c->r[7]);"},
     {"ENG", 0x8008B518u, "online_radar_mark(c->r[31], c->r[5]);"},
+    // the battle HUD: the build icon and the pods, a counter (health or ammo) and its icon, a number or the timer
+    // (hud_source.cpp: their primitives are found by these, hud_style = modern draws its own)
+    {"ENG", 0x8007BAA4u, "hud_src_enter(HUD_SRC_ICON, c->r[4]);"},
+    {"ENG", 0x8007BFA8u, "hud_src_enter(HUD_SRC_PODS, c->r[4]);"},
+    {"ENG", 0x800940D8u, "hud_src_enter(HUD_SRC_STATS, c->r[4]);"},
+    {"ENG", 0x800945A8u, "hud_src_enter(HUD_SRC_STATS_ICON, c->r[4]);"},
+    {"ENG", 0x800944F4u, "hud_src_enter(HUD_SRC_TIMER, c->r[4]);"},
     // the language screen (LNG's main, called by the boot): with a language set (rt_language) it is not shown; the
     // choice goes where that screen keeps it (the word its last store writes), and is its answer too
     {"LNG", 0x800C4250u, "if (rt_language() >= 0) { c->r[2] = (u32)rt_language(); mem_write32(0x8004CEF8u, c->r[2]); return; }"},

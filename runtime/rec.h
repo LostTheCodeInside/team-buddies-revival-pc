@@ -224,6 +224,12 @@ u32 six_zone_team(u32 t);
 void six_menu_maps();
 void six_unit();
 bool six_not_over(CPU* c);
+// hud_source.cpp: the battle HUD's routines, hooked at entry (a0) and just before they return (recomp/region_*.inc),
+// and the text a number of it was formatted into
+enum { HUD_SRC_NONE, HUD_SRC_ICON, HUD_SRC_PODS, HUD_SRC_STATS, HUD_SRC_STATS_ICON, HUD_SRC_TIMER };
+void hud_src_enter(int src, u32 a0);
+void hud_src_leave(int src);
+void hud_src_text(u32 str);
 bool six_match_step();
 u32 six_view();
 // online, every battle: the teams' bases in a drawn order (six.cpp); called from the recompiler's patches only while

@@ -806,9 +806,10 @@ void poll_input() {
         }
     }
     online_pause_input(); // online battle: START opens this machine's own menu, the game never pauses
-    build_hud_input(); // the BUILD box and AUTO button: their L2 taps, on this machine's pad
+    build_hud_input(); // the build boxes: a pick goes out as this machine's pad input
     launcher_link_input(); // between battles: the host's next battle goes out as this frame's input
     netplay_sync(); // online: replaces the pads with both players' input for this frame
+    build_hud_apply(); // a pick in the build boxes, of any player: done for its team, taken off its pad
     launcher_link_tick();
     discord_tick();
 }
