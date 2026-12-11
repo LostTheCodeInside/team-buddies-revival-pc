@@ -30,6 +30,7 @@
 - Custom levels: their own battle music (music.mp3 in the .tbmap, decoded with dr_mp3).
 - Linux: a package with no game in it; drag your .cue onto the launcher to build the game from your disc.
 - Online: each player's nickname over the buddy they steer.
+- Modern HUD: build boxes at the top right pick what your team builds and turn free build on or off.
 
 ### Changed
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.

@@ -640,9 +640,27 @@ static void wheel_tick() {
 }
 static bool wheel_held(int d) { return s_wheel_left[d] > WHEEL_DOWN_FRAMES; }
 
+// A mouse button pressed while the pointer is on the HUD's own buttons (MENU, the build boxes) is a click on them,
+// not a pad button: it presses nothing until it is let go, wherever the pointer goes meanwhile. The wheel is not
+// affected. Read once a frame (poll_input), before the bindings.
+static bool s_mouse_on_hud[6], s_mouse_held_prev[6]; // mouse button 1-5 went down over the HUD's buttons
+static void mouse_hud_tick() {
+    int x = -1, y = -1;
+    bool left = false;
+    const bool over = hud_mouse(x, y, left) && (menu_button_under(x, y) || build_hud_under(x, y));
+    for (int m = 1; m <= 5; m++) {
+        const int k = key_by_mouse(m);
+        const bool held = k >= 0 && plat_key(k);
+        if (!held) s_mouse_on_hud[m] = false;
+        else if (!s_mouse_held_prev[m]) s_mouse_on_hud[m] = over;
+        s_mouse_held_prev[m] = held;
+    }
+}
+
 bool bind_key_held(int a) {
     for (int k : g_settings.bind.key[a]) {
         const int m = key_mouse(k);
+        if (m >= 1 && m <= 5 && s_mouse_on_hud[m]) continue;
         if (m == 6 ? wheel_held(0) || wheel_held(1) : m == 7 ? wheel_held(0) : m == 8 ? wheel_held(1) : k >= 0 && plat_key(k))
             return true;
     }
@@ -656,6 +674,7 @@ void poll_input() {
     g_pads[0].connected = true; // keyboard is always player 1
     const bool focus = plat_focused();
     wheel_tick();
+    mouse_hud_tick();
     if (focus && !online_menu_typing()) { // typing a host address: the letters are not buttons
         for (int a = 0; a < BA_FAST; a++) if (bind_key_held(a)) g_pads[0].buttons |= bind_bit(a);
     }
@@ -787,6 +806,7 @@ void poll_input() {
         }
     }
     online_pause_input(); // online battle: START opens this machine's own menu, the game never pauses
+    build_hud_input(); // the BUILD box and AUTO button: their L2 taps, on this machine's pad
     launcher_link_input(); // between battles: the host's next battle goes out as this frame's input
     netplay_sync(); // online: replaces the pads with both players' input for this frame
     launcher_link_tick();

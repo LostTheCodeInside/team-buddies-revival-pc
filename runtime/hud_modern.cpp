@@ -616,7 +616,7 @@ const FpsOverlay* hud_modern_menu_button(int ww, int wh, bool hot) {
     double vw, vh;
     picture_size(ww, wh, 240, vw, vh);
     const int px0 = (int)std::floor((ww - vw) / 2), py0 = (int)std::floor((wh - vh) / 2);
-    const int k = unit(vh), f = 2 * k, margin = 12 * k, pad = 4 * k;
+    const int k = unit(vh), f = k, margin = 12 * k, pad = 3 * k; // letters of k: half the digits' size
     if (k != s_menu_k || (int)hot != s_menu_hot) {
         s_menu_k = k;
         s_menu_hot = hot;
@@ -642,6 +642,177 @@ const FpsOverlay* hud_modern_menu_button(int ww, int wh, bool hot) {
     s_menu_ov.x = px0 + margin - 2 * k;
     s_menu_ov.y = py0 + (int)vh - margin - left_h + 3 * k - 3 * k - s_menu_btn.h;
     return &s_menu_ov;
+}
+
+// ---------------------------------------------------------------- the build boxes (build_hud.cpp)
+// At the top right, where the game drew its build icon left of the pods (gpu.cpp leaves that out): two boxes on the
+// MENU button's backdrop, the globe (free build: dimmed under a red "no" sign while off) and, at the icon's own place,
+// the picture of what the team builds (the crate when nothing). A click on the picture opens a row of all of them
+// below, the crate first, then the game's chain; the current one is lit. Yellow frame under the pointer. The pictures
+// are the game's own texels (build_hud.cpp), drawn at whole multiples of window pixels: a 64-texel picture is halved
+// (2 x 2 texels averaged) when the box is 32 pixels.
+static Canvas s_build;
+static FpsOverlay s_build_ov;
+static BuildBoxView s_build_drawn;
+static unsigned s_build_icons = ~0u;
+static int s_build_k = -1;
+
+// inside a w x h box with rounded corners of radius r
+static bool rounded(int x, int y, int w, int h, int r) {
+    const int dx = std::max({0, r - x, x - (w - 1 - r)}), dy = std::max({0, r - y, y - (h - 1 - r)});
+    return x >= 0 && y >= 0 && x < w && y < h && dx * dx + dy * dy <= r * r;
+}
+static void backdrop(Canvas& c, int x0, int y0, int w, int h, int radius, int alpha, u32 frame = 0, int fk = 0, u32 rgb = 0) {
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            if (!rounded(x, y, w, h, radius)) continue;
+            const bool edge = fk > 0 && !rounded(x - fk, y - fk, w - 2 * fk, h - 2 * fk, std::max(0, radius - fk));
+            c.blend(x0 + x, y0 + y, edge ? opaque(frame) : premul((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, alpha));
+        }
+}
+
+// a picture (premultiplied RGBA, sw x sh) in a C x C square at x0, y0, at a whole scale or halved; dim: grey, darker
+// and see-through
+static void picture(Canvas& c, const u32* src, int sw, int sh, int x0, int y0, int C, bool dim = false) {
+    const int s = std::max(sw, sh), n = s > C ? s / C : 1, m = s > C ? 1 : C / s; // n texels a pixel, or m pixels a texel
+    const int ox = x0 + (C - sw * m / n) / 2, oy = y0 + (C - sh * m / n) / 2;
+    for (int y = 0; y < sh * m / n; y++)
+        for (int x = 0; x < sw * m / n; x++) {
+            u32 acc[4] = {0, 0, 0, 0};
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) {
+                    const u32 t = src[(size_t)((y * n) / m + j) * sw + (x * n) / m + i];
+                    for (int b = 0; b < 4; b++) acc[b] += (t >> (8 * b)) & 255;
+                }
+            u32 r = acc[0] / (n * n), g = acc[1] / (n * n), b = acc[2] / (n * n), a = acc[3] / (n * n);
+            if (dim) { const u32 l = (r * 3 + g * 6 + b) / 10; r = g = b = l * 3 / 5; a = a * 3 / 4; }
+            c.blend(ox + x, oy + y, r | g << 8 | b << 16 | a << 24);
+        }
+}
+
+// 32 x 32 pixel art like art()'s: the "no" sign (a red ring with a slash), and the crate (a cube whose faces are the
+// game's own crate face when there is one, else a red face with a yellow middle), in the same outline and shadow
+static const u32* no_sign() {
+    static u32 px[32 * 32];
+    static bool made = false;
+    if (!made) {
+        made = true;
+        std::vector<int> reg(32 * 32);
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 32; x++) {
+                const double dx = x + 0.5 - 15, dy = y + 0.5 - 15, d = std::sqrt(dx * dx + dy * dy);
+                reg[y * 32 + x] = (d >= 10.5 && d <= 14.5) || (d < 11 && std::fabs(dx - dy) <= 2.6) ? 1 : 0;
+            }
+        paint(reg, {{0xE02424, 0xFF6A5A, 0xA01212}}, px);
+    }
+    return px;
+}
+
+static void crate(const BuildIcon& face, u32* px) {
+    // the cube: the front square, the top above it and the right side, sheared by 7 pixels
+    const int F = 21, D = 7, X0 = 2, Y0 = 2 + D;
+    auto sample = [&](double u, double v) -> u32 { // the face at u, v in [0, 1)
+        if (face.w > 0 && face.h > 0) {
+            const u32 t = face.px[(size_t)std::min(face.h - 1, (int)(v * face.h)) * face.w + std::min(face.w - 1, (int)(u * face.w))];
+            if (t >> 24) return t & 0xFFFFFF;
+        }
+        const bool mid = u > 0.22 && u < 0.78 && v > 0.22 && v < 0.78;
+        return mid ? 0x18F0F8 : 0x1010E8; // as RGBA's low bytes: yellow, red
+    };
+    auto shade = [](u32 c, int pct) {
+        u32 o = 0;
+        for (int b = 0; b < 24; b += 8) o |= std::min<u32>(255, ((c >> b) & 255) * pct / 100) << b;
+        return o;
+    };
+    std::vector<u32> col(32 * 32, 0);
+    std::vector<u8> in(32 * 32, 0);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            u32 c = 0;
+            bool on = false;
+            if (x >= X0 && x < X0 + F && y >= Y0 && y < Y0 + F) { c = sample((x - X0 + 0.5) / F, (y - Y0 + 0.5) / F); on = true; }
+            else if (y >= Y0 - D && y < Y0) { // the top: each row starts further right, towards the back
+                const int back = Y0 - y, xs = X0 + back;
+                if (x >= xs && x < xs + F) { c = shade(sample((x - xs + 0.5) / F, 1 - (back - 0.5) / D), 125); on = true; }
+            }
+            if (!on && x >= X0 + F && x < X0 + F + D) { // the right side: each column starts higher, towards the back
+                const int back = x - (X0 + F) + 1, ys = Y0 - back;
+                if (y >= ys && y < ys + F) { c = shade(sample((back - 0.5) / D, (y - ys + 0.5) / F), 70); on = true; }
+            }
+            if (on) { col[y * 32 + x] = c; in[y * 32 + x] = 1; }
+        }
+    auto I = [&](int x, int y) { return x >= 0 && y >= 0 && x < 32 && y < 32 && in[y * 32 + x]; };
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            u32& o = px[y * 32 + x];
+            if (!I(x, y)) { o = I(x - 2, y - 2) ? premul(0, 0, 0, 102) : 0; continue; }
+            const bool edge = !I(x - 1, y) || !I(x + 1, y) || !I(x, y - 1) || !I(x, y + 1);
+            const u32 c = col[y * 32 + x];
+            o = edge ? opaque(OUTLINE) : (c | 0xFF000000u);
+        }
+}
+
+const FpsOverlay* hud_modern_build_box(int ww, int wh, const BuildBoxView& v, const BuildIcons& icons, const float anchor[3],
+                                       BuildBoxRects& r) {
+    if (ww <= 0 || wh <= 0) return nullptr;
+    double vw, vh;
+    picture_size(ww, wh, 240, vw, vh);
+    const int px0 = (int)std::floor((ww - vw) / 2), py0 = (int)std::floor((wh - vh) / 2);
+    // a picture is C window pixels square: about the game's own icon at hud_scale, at a whole scale
+    const int k = unit(vh), C = 32 * std::max(1, (k + 1) / 2), pad = 2 * k, cell = C + 2 * pad, gap = 2 * k, radius = 4 * k;
+    const int boxes_w = 2 * cell + gap, row_w = BUILD_ROWS * cell + 2 * k, row_h = cell + 2 * k;
+    const int W = std::max(boxes_w, row_w), H = cell + (v.list ? gap + row_h : 0);
+    const int bx = W - boxes_w, rx = W - row_w, ry = cell + gap;
+    // the boxes' right edge a gap left of the pods, centred on the game's icon (or as near the top as the margin)
+    const int ax = px0 + (int)std::lround(anchor[0] * vw), ay = py0 + (int)std::lround((anchor[1] + anchor[2]) / 2 * vh);
+    const int ox = ax - gap - W, oy = std::max(py0 + k, ay - cell / 2);
+    r.n = 2 + (v.list ? BUILD_ROWS : 0);
+    auto set = [&](int i, int x, int y, int w, int h) { r.x[i] = ox + x; r.y[i] = oy + y; r.w[i] = w; r.h[i] = h; };
+    set(0, bx + cell + gap, 0, cell, cell);
+    set(1, bx, 0, cell, cell);
+    for (int i = 0; v.list && i < BUILD_ROWS; i++) set(2 + i, rx + k + i * cell, ry + k, cell, cell);
+    if (!(k == s_build_k && v == s_build_drawn && icons.version == s_build_icons && s_build.w == W && s_build.h == H)) {
+        s_build_k = k;
+        s_build_drawn = v;
+        s_build_icons = icons.version;
+        s_build.w = W;
+        s_build.h = H;
+        s_build.px.assign((size_t)W * H, 0);
+        const u32 YELLOW = 0xFFD84A;
+        static u32 crate_px[32 * 32];
+        crate(icons.icon[0], crate_px);
+        // the picture of row i (0: the crate)
+        auto pic = [&](int i, int x, int y) {
+            const BuildIcon& b = icons.icon[i];
+            if (i == 0) picture(s_build, crate_px, 32, 32, x, y, C);
+            else if (b.w > 0) picture(s_build, b.px.data(), b.w, b.h, x, y, C);
+            else s_build.text(std::to_string(i), x + C / 2 - 4 * k, y + C / 2 - 6 * k, k); // not found: its number
+        };
+        // the globe box
+        backdrop(s_build, bx, 0, cell, cell, radius, v.hot == 1 ? 140 : 80, YELLOW, v.hot == 1 ? k : 0);
+        const BuildIcon& g = icons.icon[BUILD_ICONS - 1];
+        if (g.w > 0) picture(s_build, g.px.data(), g.w, g.h, bx + pad, pad, C, !v.auto_on);
+        if (!v.auto_on) picture(s_build, no_sign(), 32, 32, bx + pad, pad, C);
+        // the item box
+        backdrop(s_build, bx + cell + gap, 0, cell, cell, radius, v.hot == 0 || v.list ? 140 : 80, YELLOW, v.hot == 0 ? k : 0);
+        pic(std::max(0, v.row), bx + cell + gap + pad, pad);
+        if (v.list) {
+            backdrop(s_build, rx, ry, row_w, row_h, radius, 140);
+            for (int i = 0; i < BUILD_ROWS; i++) {
+                const int x = rx + k + i * cell, y = ry + k;
+                if (i == v.row || v.hot == 2 + i) // lit: the current one; a yellow frame: under the pointer
+                    backdrop(s_build, x, y, cell, cell, radius, i == v.row ? 60 : 0, YELLOW, v.hot == 2 + i ? k : 0, 0xFFFFFF);
+                pic(i, x + pad, y + pad);
+            }
+        }
+        s_build_ov.rgba = s_build.px.data();
+        s_build_ov.w = W;
+        s_build_ov.h = H;
+        s_build_ov.version++;
+    }
+    s_build_ov.x = ox;
+    s_build_ov.y = oy;
+    return &s_build_ov;
 }
 
 // ---------------------------------------------------------------- online: the nicknames over the buddies
