@@ -34,6 +34,10 @@
 - Loads are quicker: the drive reads the game's data 8 times as fast (PROTO 24).
 - build.bat also builds the European disc's game (TeamBuddiesEU).
 - Online: the host can turn the server's input referee off (online_referee); it stays on by default.
+- Online: START pauses only your own screen; the battle goes on for the others (PROTO 27).
+
+### Fixed
+- The R1 target ring stays on its unit with a HUD size below 100%.
 
 ## 0.11.0 - 2026-12-08
 

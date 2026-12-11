@@ -105,7 +105,8 @@ const u32 MAGIC = 0x504E4254; // "TBNP"
 // 24: the drive reads plain data sectors 8 times as fast, so loads end on other frames (cdrom.cpp)
 // 25: the waiting room's Lobby carries the host's battle so far (Lobby.battle), for the other players' launchers
 // 26: typed chat (P_CHAT) in the waiting room and the session, passed on by the host like the quick chat
-const u16 PROTO = 26; // 4: the frames of a load take no input (netplay_sync);
+// 27: no START reaches the game in a battle: its pause stopped everyone (online_pause.cpp)
+const u16 PROTO = 27; // 4: the frames of a load take no input (netplay_sync);
                       // 5: views 3 and 4 take no time (online_view.cpp);
                       // 6: up to six players (six.cpp); 7: the teams' bases drawn for every battle (six.cpp: bases_online)
                       // 8: 5 or 6 players: more land on Chocks Wahay! (six.cpp: six_more_land)
@@ -3195,6 +3196,9 @@ static void frame_step() {
             g_pads[p].buttons = in.buttons;
             g_pads[p].lx = in.lx; g_pads[p].ly = in.ly; g_pads[p].rx = in.rx; g_pads[p].ry = in.ry;
         }
+        // the game's pause would stop the battle for everyone: no START reaches it in a battle (online_pause.cpp)
+        if (online_battle_running())
+            for (int p = 0; p < s_players; p++) g_pads[p].buttons &= (u16)~PAD_START;
     }
     if (s_frame % 600 == 0 && g_settings.log_level >= 2) plog("netplay: frame %u (vblank %llu)\n", s_frame, g_dbg_frames);
     // TB_NET_DESYNC=frame corrupts one RAM byte on player 2 (test harness: desync detection)

@@ -62,3 +62,7 @@ void notice_show(const char* text, int seconds = 6);
 // by itself 2 s after the last time); nullptr or "" takes it away (it fades out)
 void notice_status(const char* text);
 const FpsOverlay* notice_overlay(int window_w, int window_h); // nullptr while there is none
+
+// --- online_pause.cpp: START in an online battle opens a menu on this machine only; the battle goes on ---
+void online_pause_input();                                       // every frame, before netplay_sync: the local pad
+const FpsOverlay* online_pause_overlay(int window_w, int window_h); // nullptr while the menu is closed

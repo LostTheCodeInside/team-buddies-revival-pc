@@ -297,6 +297,8 @@ void launcher_link_input() {
 }
 
 // every frame, on the game thread: the window once the match begins; the state out, the commands in
+bool launcher_solo_battle() { return s_solo && s_solo_state == 2; }
+
 void launcher_link_tick() {
     // the window: at the match's first frame, or with a battle from the launcher once the battle has loaded
     const bool game = rec_loaded_overlays().find("GAME") != std::string::npos;
