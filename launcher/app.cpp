@@ -972,12 +972,22 @@ static void controls_legend(float cx, float cw) {
         n++;
     }
     // the mouse: a body with its two buttons and the wheel, each in its own colour with a line to what it does
-    const float x0 = cx + kw + 16, w = cw - kw - 16, mx = x0 + w / 2, my = 462, bw = 76, bh = 118;
+    const float x0 = cx + kw + 16, w = cw - kw - 16, mx = x0 + w / 2, my = 462, bw = 76;
     text(L"Mouse", {x0, 364, w, 22}, F_LABEL, col::tertiary);
     const u32 c_left = 0xFFE7A0DA, c_right = 0xFF8FB8F0, c_wheel = 0xFF7FD4B0;
     const std::wstring left = mouse_does(1), right = mouse_does(3), mid = mouse_does(2);
     const std::wstring up = mouse_does(7), down = mouse_does(8);
     const std::wstring scroll = up == down ? up : up.empty() ? down : down.empty() ? up : up + L" / " + down;
+    // the side buttons, if the ini puts them on something: on one line under the body, or a line each when that is
+    // too wide; the body gives up height for them so they end above the footer
+    const std::wstring back = mouse_does(4), fwd = mouse_does(5);
+    std::wstring side = back.empty() ? L"" : L"Back button: " + back;
+    if (!fwd.empty()) {
+        const std::wstring f = L"Forward: " + fwd, one = side + L"   " + f;
+        side = side.empty() ? f : text_width(one, F_BODY_SMALL) <= w ? one : side + L"\n" + f;
+    }
+    const float side_h = side.empty() ? 0 : text_height(side, F_BODY_SMALL, w) + 6;
+    const float bh = std::floor(std::clamp(H - kFooterH - 6 - side_h - my, 84.f, 118.f));
     fill({mx - bw / 2, my, bw, bh}, col::surface_high, bw / 2);
     stroke({mx - bw / 2, my, bw, bh}, col::outline, bw / 2, 1.5f);
     line(mx - bw / 2 + 3, my + 50, mx + bw / 2 - 3, my + 50, col::outline, 1.5f); // where the buttons end
@@ -1007,10 +1017,7 @@ static void controls_legend(float cx, float cw) {
         if (!scroll.empty()) { text(L"Scroll: " + scroll, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER); y += 18; }
         if (!mid.empty()) text(L"Press: " + mid, {x0, y, w, 18}, F_BODY_SMALL, col::on_surface, A_CENTER);
     }
-    std::wstring side; // the side buttons, if the ini puts them on something
-    if (!mouse_does(4).empty()) side = L"Back button: " + mouse_does(4);
-    if (!mouse_does(5).empty()) side += (side.empty() ? L"" : L"   ") + std::wstring(L"Forward: ") + mouse_does(5);
-    if (!side.empty()) text(side, {x0, my + bh + 8, w, 20}, F_BODY_SMALL, col::on_surface_variant, A_CENTER);
+    if (!side.empty()) text(side, {x0, my + bh + 6, w, side_h}, F_BODY_SMALL, col::on_surface_variant, A_CENTER, true);
 }
 
 static void page_play() {
@@ -2162,8 +2169,13 @@ static void page_rules(Rc r, const RoomView& v) {
     }
     static const wchar_t* const k_radar_sub[] = {L"No radar for anyone", L"The map and every base, not the others' buddies",
                                                  L"Everything, the others' buddies too"};
-    text(g_settings.online_referee ? L"Referee on: every frame waits for the server, far players get dropped"
-                                   : k_radar_sub[std::clamp(g_settings.online_radar, 0, 2)], {r.x + 3 * (w + gap), r.y + 14, w, 46}, F_BODY_SMALL, col::on_surface_variant, A_LEFT, true);
+    // the hint beside them starts a little under the labels; a longer one (three lines at this width) starts higher,
+    // so it always ends with the row, above START
+    const std::wstring hint = g_settings.online_referee
+                                  ? L"Referee on: every frame waits for the server, far players get dropped"
+                                  : k_radar_sub[std::clamp(g_settings.online_radar, 0, 2)];
+    const float hy = std::max(r.y, std::min(r.y + 14, r.y + r.h - text_height(hint, F_BODY_SMALL, w)));
+    text(hint, {r.x + 3 * (w + gap), hy, w, r.y + r.h - hy}, F_BODY_SMALL, col::on_surface_variant, A_LEFT, true);
     rules_send();
 }
 
