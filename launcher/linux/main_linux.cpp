@@ -397,6 +397,15 @@ static void handle(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: plat::close(); break;
+    case SDL_EVENT_DROP_FILE: // a file dragged onto the window: a custom level (.tbmap) or the disc
+        if (e.drop.data) {
+            const std::string f = e.drop.data;
+            const bool map = f.size() > 6 && SDL_strcasecmp(f.c_str() + f.size() - 6, ".tbmap") == 0;
+            if (map) app_map_chosen(plat::from_utf8(f));
+            else app_disc_chosen(plat::from_utf8(f));
+        }
+        s_dirty = true;
+        break;
     case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: s_dirty = true; break;

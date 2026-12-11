@@ -5,6 +5,7 @@
 #                         only: such a build may differ from the other platforms' and then cannot play online with them)
 #   ./build.sh runtime    rebuild only the runtime (reuses the recompiled game code), and the launcher
 #   ./build.sh launcher   build only the launcher
+#   ./build.sh game       recompile and build the game only, not the launcher (tools/prepare_game.sh)
 # The disc image is looked up next to this folder ("../Team Buddies.cue") unless DISC is set. SDL3 comes from
 # SDL3_DIR (an install prefix; its libSDL3.so.0 is copied next to the game) or else from pkg-config.
 # GEN (the recompiled code's folder), RECOMP_FLAGS (e.g. --no-patches) and SEEDS (the hand-written seeds file) can
@@ -51,7 +52,7 @@ compile() {
 }
 
 MODE=${1:-all}
-if [ "$MODE" = all ] || [ "$MODE" = misses ]; then
+if [ "$MODE" = all ] || [ "$MODE" = misses ] || [ "$MODE" = game ]; then
     echo "=== building recompiler"
     $CXX $CFLAGS -w "$ROOT/recomp/recomp.cpp" -o "$OUT/recomp"
     echo "=== recompiling game code from \"$DISC\""
@@ -89,6 +90,7 @@ $CXX -o "$OUT/$GAME" "$OBJ/"*.o "$GENOBJ/"*.o ${SDL3_DIR:+"-L$SDL3_DIR/lib"} ${S
 echo "=== done: $OUT/$GAME"
 fi
 
+[ "$MODE" != game ] || exit 0
 echo "=== building launcher"
 # the shared launcher code (launcher/*.cpp but the Windows parts) with the SDL3 window and the software renderer
 # of launcher/linux; the fonts and CHANGELOG.md are built into the binary
