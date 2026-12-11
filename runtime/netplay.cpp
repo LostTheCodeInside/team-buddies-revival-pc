@@ -181,6 +181,8 @@ struct Start { Hdr h; u8 delay, players, multitap, you; u8 relay[MAX_PLAYERS]; u
 struct Punch { Hdr h; u32 id; u8 slot, heard; u32 t, t_echo; };
 // kind: why the sender is gone (the waiting room's byes are a bare Hdr: read as BYE_LEFT)
 enum : u8 { BYE_LEFT = 0, BYE_LOST, BYE_FATAL }; // it left / its connection is gone / the session cannot go on for anyone
+// the session's end when player 1 left in a battle (with a referee) and the battle was played on to its end
+const char* const HOST_PLAYED_OUT = "the host left: the battle was played to the end";
 struct Bye { Hdr h; char reason[96]; u8 kind; };
 // quick chat: player (0 = the host) says EMOTES[what - 1]; clients send theirs to the host, which passes it on
 struct Emote { Hdr h; u8 player, what; };
@@ -670,6 +672,10 @@ const u32 REF_RTTS = 300;           // ping readings in one half of its window (
 struct RefSession {
     bool on = false;                // this session's inputs come from the referee
     bool out = false, free_clock = false, was_load = false, rush = false, carrying = false;
+    bool vote = false;              // the server drops the players outside a strict majority on a desync
+    bool host_out = false;          // player 1 is out: the battle goes on to its end, the party menus end it
+    bool host_bye = false;          // player 1's goodbye came in a battle (logged once)
+    u32 desync_at = 0;              // a fingerprint mismatch seen at (ms): the server's vote is awaited
     u8 out_why = 0;                 // tbm::RefOutWhy the server gave with REF_OUT
     u32 need = 0;                   // the next decided frame to run
     u32 seq = 0;                    // this machine's input counter (the first input is 1)
@@ -714,6 +720,7 @@ void ref_packet(const u8* p, int n) {
     s_ref.heard_at = now;
     s_ref.queue = f.queue;
     s_ref.free_clock = (f.flags & tbm::REF_FREE) != 0;
+    s_ref.vote = (f.flags & tbm::REF_VOTE) != 0;
     if (f.flags & tbm::REF_OUT) {
         s_ref.out = true;
         s_ref.out_why = f.why;
@@ -2249,19 +2256,39 @@ void note_upto(int j, const InputPkt& p) {
     }
 }
 
+// how long a mismatch waits for the server's vote (a strict majority stays, the others are dropped)
+const u32 VOTE_WAIT_MS = 2000;
+
 void check_hashes() {
+    int in = 0; // players still in, this machine too
+    for (int j = 0; j < s_players; j++) in += j == s_slot || !dropped(j);
+    bool mismatch = false;
     for (int j = 0; j < s_players; j++) {
         if (j == s_slot || dropped(j) || !s_peer_hash_frame[j]) continue;
         u32 f = s_peer_hash_frame[j];
         int k = (f / HASH_EVERY) % 64;
         if (s_my_hash_frame[k] != f) continue; // not there yet (or too old)
         if (s_my_hash[k] != s_peer_hash[j]) {
+            if (s_ref.on && s_ref.vote && in >= 3) { // the server can find a majority: its word first
+                mismatch = true;
+                const u32 now = now_ms();
+                if (!s_ref.desync_at) {
+                    s_ref.desync_at = now | 1;
+                    plog("netplay: fingerprints of players %d and %d differ at frame %u: waiting for the server's "
+                         "vote\n", s_slot + 1, j + 1, f);
+                }
+                if ((s32)(now - s_ref.desync_at) < (s32)VOTE_WAIT_MS) continue; // (desync_at may be now + 1)
+            }
             char b[128];
             snprintf(b, sizeof b, "desync at frame %u (the games of players %d and %d diverged)", f, s_slot + 1, j + 1);
             end_session(b, b, BYE_FATAL);
             return;
         }
         s_peer_hash_frame[j] = 0;
+    }
+    if (!mismatch && s_ref.desync_at) {
+        plog("netplay: the fingerprints agree again (the server dropped who was out of step)\n");
+        s_ref.desync_at = 0;
     }
 }
 
@@ -2496,6 +2523,12 @@ void receive() {
                 if (bye.kind != BYE_FATAL) continue; // it is gone: the host says how the session goes on
                 end_session(fatal, nullptr);
                 return;
+            }
+            if (s_ref.on && bye.kind != BYE_FATAL && strcmp(bye.reason, PARTY_CLOSED) && !online_flow_party()) {
+                if (!s_ref.host_bye)
+                    plog("netplay: the host said goodbye in a battle: the referee says from which frame it is out\n");
+                s_ref.host_bye = true;
+                continue; // (ref_sync: the battle goes on without it)
             }
             end_session(bye.reason[0] ? bye.reason : bye.kind == BYE_LOST ? "connection to the host lost" : "the host left", nullptr);
             return;
@@ -3303,6 +3336,7 @@ void ref_dropped() { // the server says why (servers before 117 don't)
     case tbm::REF_WHY_TOO_FAR:
     case tbm::REF_WHY_BEHIND: why = "this machine fell too far behind the others (slow PC or connection)"; break;
     case tbm::REF_WHY_LOADING: why = "this machine took too long to load"; break;
+    case tbm::REF_WHY_DESYNC: why = "this machine's game went out of step with the others (desync)"; break;
     default: break;
     }
     end_session(why, nullptr, BYE_LOST);
@@ -3404,7 +3438,10 @@ static void ref_sync() {
         store(p, s_frame, in);
         if (!(d.gone & bit) || gone(p)) continue;
         if (p == s_slot) { ref_dropped(); return; }
-        if (p == 0) { end_session("the host left", nullptr); return; }
+        // player 1 drives the party menus: out there, the session ends; out in a battle, the battle goes on to its
+        // end (its pad neutral, as any player's who is out) and the party menus end it (netplay_sync)
+        if (p == 0 && online_flow_party()) { end_session("the host left", nullptr); return; }
+        if (p == 0) s_ref.host_out = true;
         s_drop |= bit;
         s_gone |= bit;
         s_from[p] = s_frame;
@@ -3451,6 +3488,7 @@ void netplay_sync() {
     }
     if (s_party_over) { if (!netplay_leave()) online_menu_reopen(nullptr); return; } // end_session in the party's screens
     if (!s_active) { keep_ghosts(); return; }
+    if (s_ref.host_out && online_flow_party()) { end_session(HOST_PLAYED_OUT, nullptr); return; }
     mm_tick(false); // the host's START to the server, the relay binding
     // TB_NET_END=frame ends the session on this machine there, as if the host had left (test harness)
     static const u32 end_at = getenv("TB_NET_END") ? (u32)atoi(getenv("TB_NET_END")) : 0;

@@ -45,6 +45,8 @@
 - Editor page: a new map from a game map or an empty one, progress with Cancel, Edit on each custom map.
 - Modern HUD: the game's HUD is switched off in the routines that draw it; pods redrawn crisp.
 - Build boxes set the item directly (PROTO 29).
+- Online: when the host leaves during a battle, the others finish the battle instead of losing it at once.
+- Online: when one game of three or more goes out of step, only that one drops out; the others play on.
 
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.

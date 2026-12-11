@@ -243,10 +243,12 @@ const int REF_REPEAT = 15;       // ticks a missing input is replaced by the las
 const uint32_t REF_TICK_US = 16683;
 enum RefType : uint8_t { REF_OPEN = 1, REF_OK, REF_IN, REF_FRAME, REF_BYE };
 enum RefInFlags : uint8_t { REF_LOADING = 1 };            // the game is in a load: hold the clock
-enum RefFrameFlags : uint8_t { REF_RUNNING = 1, REF_HELD = 2, REF_OUT = 4, REF_FREE = 8 }; // OUT: you were dropped
+// OUT: you were dropped. VOTE: on a desync this server drops the players outside a strict majority (servers
+// before it send 0: then a desync ends the match for everyone, as before)
+enum RefFrameFlags : uint8_t { REF_RUNNING = 1, REF_HELD = 2, REF_OUT = 4, REF_FREE = 8, REF_VOTE = 16 };
 enum RefOutWhy : uint8_t { // RefFrame.why with REF_OUT (servers before it send 0)
     REF_WHY_UNKNOWN = 0, REF_WHY_LEFT, REF_WHY_NEVER_CAME, REF_WHY_SILENT, REF_WHY_TOO_FAR, REF_WHY_BEHIND,
-    REF_WHY_LOADING
+    REF_WHY_LOADING, REF_WHY_DESYNC
 };
 struct RefOpen {       // host -> server, before the battle starts; answered by REF_OK
     uint8_t type;

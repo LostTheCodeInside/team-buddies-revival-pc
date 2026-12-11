@@ -618,6 +618,7 @@ const uint64_t REF_HEARD_US = 2 * 1000000ull;   // frames go only to a player he
 const uint64_t REF_START_US = 30 * 1000000ull;  // players that never showed up are out, the clock starts
 const uint64_t REF_LOAD_US = 30 * 1000000ull;   // the clock is held this long for a loading player, then it is out
 const uint64_t REF_REPLY_US = 15000;            // answers to REF_IN while the clock stands: at most one per this
+const int REF_VOTE_KEEP = 8;                    // fingerprints kept per player for the desync vote
 bool g_ref_free = false; // test only: tick as soon as every player has an input (no clock)
 
 struct RefPlayer {
@@ -631,11 +632,16 @@ struct RefPlayer {
     uint32_t need = 0, pkt = 0, echo = 0, hash_frame = 0;
     uint64_t hash = 0, heard = 0, behind = 0, sent = 0, echo_at = 0;
     uint16_t rtt = 0xFFFF;
+    uint32_t vf[REF_VOTE_KEEP] = {}; // its last fingerprints (frame, value), for the desync vote
+    uint64_t vh[REF_VOTE_KEEP] = {};
+    int vn = 0;
 };
 struct Ref {
     int players = 0;
     bool running = false;
     uint32_t frame = 0;   // next frame to decide
+    uint32_t voted = 0;   // newest fingerprint frame the vote looked at
+    bool split_logged = false; // a desync without a majority was logged (once a room)
     uint32_t tx[ROOM_SLOTS] = {}; // sequence of what it sends, per member
     uint64_t opened = 0, next = 0, hold = 0;
     RefPlayer p[REF_PLAYERS];
@@ -673,7 +679,7 @@ void ref_frames(const RoomS& r, Ref& f, int k, uint64_t now) { // the decided fr
     h.type = REF_FRAME;
     h.players = (uint8_t)f.players;
     h.flags = (uint8_t)((f.running ? REF_RUNNING : 0) | (f.hold ? REF_HELD : 0) | (p.gone ? REF_OUT : 0) |
-                        (g_ref_free ? REF_FREE : 0));
+                        (g_ref_free ? REF_FREE : 0) | REF_VOTE);
     h.queue = (uint8_t)p.qn;
     h.why = p.gone ? p.why : (uint8_t)REF_WHY_UNKNOWN;
     const uint64_t held = (now - p.echo_at) / 100;
@@ -700,7 +706,7 @@ void ref_frames(const RoomS& r, Ref& f, int k, uint64_t now) { // the decided fr
 
 void ref_out(const RoomS& r, Ref& f, int k, RefOutWhy why) {
     static const char* const text[] = {"?", "left", "never came", "silent", "too far behind", "behind",
-                                       "loading too long"};
+                                       "loading too long", "desync"};
     if (f.p[k].gone) return;
     f.p[k].gone = true;
     f.p[k].why = why;
@@ -710,6 +716,53 @@ void ref_out(const RoomS& r, Ref& f, int k, RefOutWhy why) {
     // tell it now too: a game that stood still finds it waiting when it goes on, even if the room has closed
     // by then (the last other player left); after this, once a second while it is heard
     if (why != REF_WHY_LEFT) ref_frames(r, f, k, now_us());
+}
+
+// The desync vote: at the newest frame every player still in has a fingerprint for, a strict majority of them
+// with the same value wins and the others are out (REF_WHY_DESYNC). No strict majority (2 players, 2 against 2):
+// nobody is dropped here; the games see the mismatch themselves and end as before.
+void ref_vote(const RoomS& r, Ref& f) {
+    uint32_t at = 0;
+    int live = 0;
+    for (int k = 0; k < f.players; k++) {
+        const RefPlayer& p = f.p[k];
+        if (p.gone || p.member < 0) continue;
+        if (!p.vn) return;
+        const uint32_t newest = p.vf[(p.vn - 1) % REF_VOTE_KEEP];
+        if (!live || newest - at >= 0x80000000u) at = newest; // the smallest of the newest
+        live++;
+    }
+    if (live < 2 || at == 0 || at - f.voted - 1 >= 0x80000000u) return; // nothing new (also at <= voted)
+    uint64_t v[REF_PLAYERS] = {};
+    for (int k = 0; k < f.players; k++) {
+        const RefPlayer& p = f.p[k];
+        if (p.gone || p.member < 0) continue;
+        bool found = false;
+        for (int i = 0; i < REF_VOTE_KEEP && i < p.vn; i++)
+            if (p.vf[i] == at) { v[k] = p.vh[i]; found = true; }
+        if (!found) { // too old for one of them (a game far ahead): the next frame they all have
+            f.voted = at;
+            return;
+        }
+    }
+    f.voted = at;
+    int best = -1, best_n = 0;
+    for (int k = 0; k < f.players; k++) {
+        if (f.p[k].gone || f.p[k].member < 0) continue;
+        int n = 0;
+        for (int j = 0; j < f.players; j++) n += !f.p[j].gone && f.p[j].member >= 0 && v[j] == v[k];
+        if (n > best_n) { best_n = n; best = k; }
+    }
+    if (best_n == live) return; // all the same
+    if (best_n * 2 <= live) {
+        if (f.split_logged) return;
+        f.split_logged = true;
+        log_line("referee room %08x: desync at fingerprint frame %u with no majority: the games end it", r.id, at);
+        return;
+    }
+    log_line("referee room %08x: desync at fingerprint frame %u: %d of %d agree", r.id, at, best_n, live);
+    for (int k = 0; k < f.players; k++)
+        if (!f.p[k].gone && f.p[k].member >= 0 && v[k] != v[best]) ref_out(r, f, k, REF_WHY_DESYNC);
 }
 
 void ref_tick(Ref& f) { // decide one frame
@@ -808,8 +861,15 @@ void on_ref(RoomS& r, int slot, uint32_t pkt, const uint8_t* b, size_t n) {
         p.echo_at = now;
         p.rtt = in.rtt;
         if (in.hash_frame - p.hash_frame < 0x80000000u) {
+            const bool fresh = in.hash_frame != p.hash_frame;
             p.hash_frame = in.hash_frame;
             p.hash = in.hash;
+            if (fresh && in.hash_frame && in.hash) {
+                p.vf[p.vn % REF_VOTE_KEEP] = in.hash_frame;
+                p.vh[p.vn % REF_VOTE_KEEP] = in.hash;
+                p.vn++;
+                ref_vote(r, f);
+            }
         }
     }
     // the clock stands (not started, held, or free): answer here, the tick will not
