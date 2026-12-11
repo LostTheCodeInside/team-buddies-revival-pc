@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- Editor page: runs level editor v0.1.4 or newer, opened with a key good once (no token in the address).
+- Maps folder: one copy of a host's level an id; a package whose id another one has shows as left out.
+
+### Fixed
+- Custom levels: the crate zones' copy of LEVELS.BIN is checked for room before it is made.
+
+## 0.12.0 - 2026-12-11
+
 ### Added
 - Modern HUD (optional): health above ammo bottom left and the timer on top, crisp pixel art; the launcher asks once.
 - HUD size setting: the battle HUD shrinks towards its corners.
@@ -29,7 +38,7 @@
 - New battle menu (START or MENU), usable with the mouse; online it holds this PC's music and effects volume.
 - Custom levels: their own battle music (music.mp3 in the .tbmap, decoded with dr_mp3).
 - tools/build_clangcl.sh builds the Windows programs on Linux (clang-cl, xwin), for testing; releases stay MSVC.
-- Linux: a package with no game in it; drag your .cue onto the launcher to build the game from your disc.
+- Linux: tools/package_linux_kit.sh makes a package with no game in it; drag your .cue onto its launcher to build the game from your disc (docs/BUILDING.md).
 - Online: each player's nickname over the buddy they steer.
 - Modern HUD: build boxes at the top right pick what your team builds and turn free build on or off.
 - Custom levels: their own crate zone settings (PROTO 28).
@@ -48,14 +57,13 @@
 - Build boxes set the item directly (PROTO 29).
 - Online: when the host leaves during a battle, the others finish the battle instead of losing it at once.
 - Online: when one game of three or more goes out of step, only that one drops out; the others play on.
-- Editor page: runs level editor v0.1.4 or newer, opened with a key good once (no token in the address).
-- Maps folder: one copy of a host's level an id; a package whose id another one has shows as left out.
 
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.
 - Modern HUD: no more one-frame jumps of the HUD to its 4:3 places.
 - Windows: clicks in a window on top of the game no longer reach the game (they could open the battle menu).
-- Custom levels: the crate zones' copy of LEVELS.BIN is checked for room before it is made.
+- Launcher: the mouse's side-button line on Play and the referee hint in the waiting room are no longer cut off.
+- Online: players far from the match server (ping over ~185 ms) are no longer dropped ~20 s into a battle.
 
 ## 0.11.0 - 2026-12-08
 

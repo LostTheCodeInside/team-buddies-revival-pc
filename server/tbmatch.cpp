@@ -619,6 +619,13 @@ const uint64_t REF_START_US = 30 * 1000000ull;  // players that never showed up 
 const uint64_t REF_LOAD_US = 30 * 1000000ull;   // the clock is held this long for a loading player, then it is out
 const uint64_t REF_REPLY_US = 15000;            // answers to REF_IN while the clock stands: at most one per this
 const int REF_VOTE_KEEP = 8;                    // fingerprints kept per player for the desync vote
+// Delivery (go-back-N): frames go out ahead of a player's last reported need, up to REF_WIN of them, REF_FRAMES_MAX
+// new ones per packet at most; a packet is filled up with the frames before (redundancy against loss). If its need
+// has not moved for max(its round trip, REF_GOBACK_MIN_MS) + REF_GOBACK_PAD_MS, sending starts again at its need.
+// Before this, the window was REF_FRAMES_MAX from need, a cap of 12 frames per round trip: below 60 fps past ~185 ms.
+const uint32_t REF_WIN = 48; // < REF_CLIENT_HOLD (tbmatch_proto.h): the game drops frames past that
+static_assert(REF_WIN < REF_CLIENT_HOLD && REF_WIN >= (uint32_t)REF_FRAMES_MAX, "REF_WIN out of range");
+const uint64_t REF_GOBACK_MIN_MS = 100, REF_GOBACK_PAD_MS = 50, REF_GOBACK_NO_RTT_MS = 300;
 bool g_ref_free = false; // test only: tick as soon as every player has an input (no clock)
 
 struct RefPlayer {
@@ -630,7 +637,9 @@ struct RefPlayer {
     uint8_t last[REF_INPUT] = {};
     uint32_t seq = 0;     // newest input counter queued
     uint32_t need = 0, pkt = 0, echo = 0, hash_frame = 0;
+    uint32_t sent_hi = 0; // delivery: frames before this went out at least once
     uint64_t hash = 0, heard = 0, behind = 0, sent = 0, echo_at = 0;
+    uint64_t moved = 0;   // when need last moved (0: never)
     uint16_t rtt = 0xFFFF;
     uint32_t vf[REF_VOTE_KEEP] = {}; // its last fingerprints (frame, value), for the desync vote
     uint64_t vh[REF_VOTE_KEEP] = {};
@@ -688,7 +697,16 @@ void ref_frames(const RoomS& r, Ref& f, int k, uint64_t now) { // the decided fr
     h.echo = p.echo;
     uint32_t first = p.need, count = 0;
     if (p.gone || f.frame - first > REF_RING) first = f.frame; // (also need > frame: a game cannot be ahead)
-    else count = std::min<uint32_t>(f.frame - first, REF_FRAMES_MAX);
+    else { // go-back-N, see REF_WIN
+        uint32_t c = p.sent_hi;
+        if (c - p.need > REF_WIN) c = p.need; // behind need (wraps to large) or stale
+        const uint64_t rtt_ms = p.rtt == 0xFFFF ? REF_GOBACK_NO_RTT_MS : std::max<uint64_t>(p.rtt, REF_GOBACK_MIN_MS);
+        if (c != p.need && now - p.moved > (rtt_ms + REF_GOBACK_PAD_MS) * 1000) c = p.need; // lost: send again
+        const uint32_t end = p.need + std::min<uint32_t>({f.frame - p.need, REF_WIN, c - p.need + REF_FRAMES_MAX});
+        first = end - p.need > (uint32_t)REF_FRAMES_MAX ? end - REF_FRAMES_MAX : p.need;
+        count = end - first;
+        p.sent_hi = end;
+    }
     h.first = first;
     h.count = (uint8_t)count;
     for (int j = 0; j < REF_PLAYERS; j++) {
@@ -855,7 +873,10 @@ void on_ref(RoomS& r, int slot, uint32_t pkt, const uint8_t* b, size_t n) {
     if (!p.pkt_init || (pkt - p.pkt != 0 && pkt - p.pkt < 0x80000000u)) { // the newest packet's word counts
         p.pkt_init = true;
         p.pkt = pkt;
-        if (in.need - p.need < 0x80000000u && f.frame - in.need < 0x80000000u) p.need = in.need;
+        if (in.need - p.need < 0x80000000u && f.frame - in.need < 0x80000000u) {
+            if (in.need != p.need || !p.moved) p.moved = now;
+            p.need = in.need;
+        }
         p.loading = (in.flags & REF_LOADING) != 0;
         p.echo = in.clock;
         p.echo_at = now;
