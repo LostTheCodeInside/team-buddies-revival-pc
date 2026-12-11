@@ -15,7 +15,7 @@ void plat_debug_out(const char* s);   // to an attached debugger, if any
 void plat_error_box(const char* s);   // a message box (never in hidden test runs)
 [[noreturn]] void plat_exit(int code);
 bool plat_focused();                  // the game window has the keyboard
-bool plat_key(int k);                 // key k (key_info(), keys.h) held right now
+bool plat_key(int k);                 // key k (key_info(), keys.h) held right now; a mouse button only over the picture
 bool plat_mouse(int& x, int& y, bool& left); // the pointer over the focused window, in its pixels (the overlays'), and
                                       // the primary button; false when it is elsewhere
 u16 bind_bit(int a);                  // the pad button of BindAction a (0 for fast-forward)
@@ -25,6 +25,7 @@ extern bool g_pad_fast;               // a controller holds the fast-forward but
 // ---------------------------------------------------------------- shared (platform_common.cpp)
 bool hidden_run();                    // TB_HIDDEN: no window, sound or message boxes (test harness)
 void hotkey(int f, bool shift = false); // F1..F12 pressed (f = 1..12), with Shift held or not
+void platform_mouse_wheel(int notches); // the wheel turned: > 0 up (away from the player), < 0 down
 void poll_input();                    // keyboard, controllers and scripted input -> g_pads, at every pump
 void platform_request_quit();
 bool platform_quit_requested();

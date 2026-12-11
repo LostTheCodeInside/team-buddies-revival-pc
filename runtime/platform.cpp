@@ -59,6 +59,16 @@ void plat_error_box(const char* s) { MessageBoxA(nullptr, s, "Team Buddies", MB_
 void plat_exit(int code) { ExitProcess(code); }
 bool plat_focused() { return s_focus; }
 bool plat_key(int k) {
+    if (const int m = key_mouse(k)) { // a button: only while the pointer is over the picture (not the title bar)
+        POINT p;
+        RECT r;
+        if (m > 5 || !GetCursorPos(&p) || WindowFromPoint(p) != s_hwnd || !ScreenToClient(s_hwnd, &p) ||
+            !GetClientRect(s_hwnd, &r) || !PtInRect(&r, p))
+            return false;
+        int vk = key_info(k).vk; // the left and right buttons as the system has them (swapped for left-handed use)
+        if (GetSystemMetrics(SM_SWAPBUTTON) && (vk == VK_LBUTTON || vk == VK_RBUTTON)) vk = vk == VK_LBUTTON ? VK_RBUTTON : VK_LBUTTON;
+        return (GetAsyncKeyState(vk) & 0x8000) != 0;
+    }
     return k >= 0 && k < KEY_COUNT && (GetAsyncKeyState(key_info(k).vk) & 0x8000) != 0;
 }
 
@@ -136,6 +146,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!(l & (1 << 30)) && w >= VK_F1 && w <= VK_F12) hotkey((int)(w - VK_F1) + 1, GetKeyState(VK_SHIFT) < 0);
         return 0;
     case WM_CHAR: online_menu_char((u32)w, (l & (1 << 30)) != 0); return 0; // the host address (online_menu.cpp)
+    case WM_MOUSEWHEEL: { // whole notches; a precise touchpad's small steps add up to them
+        static int acc = 0;
+        acc += GET_WHEEL_DELTA_WPARAM(w);
+        const int n = acc / WHEEL_DELTA;
+        acc -= n * WHEEL_DELTA;
+        platform_mouse_wheel(n);
+        return 0;
+    }
     }
     return DefWindowProc(h, m, w, l);
 }

@@ -306,7 +306,8 @@ bool settings_save(const std::string& path) {
         f << "match_server = " << s.match_server << "\n";
         f << "log_level = " << s.log_level << "\n\n";
         f << "; buttons (the launcher's Buttons tab): key_* = up to two keys, comma-separated (A-Z, 0-9, Up, Down, Left,\n";
-        f << "; Right, Enter, Space, Backspace, Tab, Left Shift, Right Ctrl, Num 0, Comma, Page Up...) or none; pad_* = the\n";
+        f << "; Right, Enter, Space, Escape, Backspace, Tab, Left Shift, Right Ctrl, Num 0, Comma, Page Up..., the mouse:\n";
+        f << "; Mouse Left, Mouse Right, Mouse Middle, Mouse 4, Mouse 5, Wheel, Wheel Up, Wheel Down) or none; pad_* = the\n";
         f << "; controller button: south, east, west, north, back, start, left_shoulder, right_shoulder, left_trigger,\n";
         f << "; right_trigger, left_stick, right_stick, dpad_up, dpad_down, dpad_left, dpad_right or none\n";
         for (int a = 0; a < BA_COUNT; a++) {

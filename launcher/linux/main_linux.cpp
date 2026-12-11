@@ -410,7 +410,10 @@ static void handle(const SDL_Event& e) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e.button.button != SDL_BUTTON_LEFT) break;
+        if (e.button.button != SDL_BUTTON_LEFT) { // the Buttons tab waiting for a key: the other mouse buttons
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button <= 5 && app_mouse_capture(e.button.button)) s_dirty = true;
+            break;
+        }
         ui::in.mx = dip(e.button.x);
         ui::in.my = dip(e.button.y);
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) ui::in.down = ui::in.pressed = true;
@@ -418,6 +421,7 @@ static void handle(const SDL_Event& e) {
         s_dirty = true;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
+        if (app_mouse_capture(6)) { s_dirty = true; break; }
         ui::in.wheel += e.wheel.y; // as it comes: the system has applied the user's scroll direction already
         s_dirty = true;
         break;
