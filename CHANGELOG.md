@@ -48,11 +48,14 @@
 - Build boxes set the item directly (PROTO 29).
 - Online: when the host leaves during a battle, the others finish the battle instead of losing it at once.
 - Online: when one game of three or more goes out of step, only that one drops out; the others play on.
+- Editor page: runs level editor v0.1.4 or newer, opened with a key good once (no token in the address).
+- Maps folder: one copy of a host's level an id; a package whose id another one has shows as left out.
 
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.
 - Modern HUD: no more one-frame jumps of the HUD to its 4:3 places.
 - Windows: clicks in a window on top of the game no longer reach the game (they could open the battle menu).
+- Custom levels: the crate zones' copy of LEVELS.BIN is checked for room before it is made.
 
 ## 0.11.0 - 2026-12-08
 

@@ -665,8 +665,10 @@ static bool levels_with_zones(std::vector<u8>& lv, int m, const std::vector<std:
     memcpy(&n1, &lv[tab], 4);
     memcpy(&n2, &lv[tab + 4], 4);
     const size_t rows = tab + 12 + (size_t)n1 * 28 + (size_t)n2 * 4;
-    if (rows > lv.size() || n1 > 4096 || n2 > 4096) return false;
+    if (n1 > 4096 || n2 > 4096 || rows > lv.size()) return false;
     const u32 first = (u32)((lv.size() - rows + 39) / 40), count = (u32)zones.size();
+    // the room in the port's RAM (LEVELS_COPY) for the game's rows and the package's, before anything is written
+    if (zones.size() > 255 || rows + ((size_t)first + zones.size()) * 40 > LEVELS_COPY_BYTES) return false;
     lv.resize(rows + (size_t)first * 40);
     for (const auto& z : zones) {
         const size_t at = lv.size();
@@ -675,7 +677,7 @@ static bool levels_with_zones(std::vector<u8>& lv, int m, const std::vector<std:
     }
     memcpy(&lv[4 + (size_t)m * 0x80 + 0x74], &count, 4);
     memcpy(&lv[4 + (size_t)m * 0x80 + 0x78], count ? &first : &count, 4);
-    return lv.size() <= LEVELS_COPY_BYTES;
+    return true;
 }
 
 // USA ENG 8006DDC8 / European 800702F4 sets up a battle's crate zones from LEVELS.BIN (a1) for the map's record (a0):
@@ -691,6 +693,7 @@ void zones_levels(CPU* c) {
     u16 nrec;
     memcpy(&nrec, p.levels.data(), 2);
     const size_t head = 4 + (size_t)nrec * 0x80;
+    if (head > p.levels.size() || p.levels.size() > LEVELS_COPY_BYTES) return;   // levels_with_zones made it fit
     for (size_t i = 0; i < head; i += 4)   // the game's copy: the records as on the disc, but this map's two zone words
         if ((i < 4 + (size_t)m * 0x80 + 0x74 || i >= 4 + (size_t)m * 0x80 + 0x7C) &&
             mem_read32(at + (u32)i) != *(const u32*)&p.levels[i]) {
@@ -790,19 +793,20 @@ void cd_dat_load(u32 n) {
         }
 }
 
+// a level that came from a host: <id>-<16 hex digits>.tbmap (cd_session_pack)
+static bool from_host(const std::string& path) {
+    const size_t n = path.size();
+    if (n < 23 || path.compare(n - 6, 6, ".tbmap") || path[n - 23] != '-') return false;
+    for (size_t i = n - 22; i < n - 6; i++)
+        if (!isxdigit((unsigned char)path[i])) return false;
+    return true;
+}
+
 static void cd_packs() {
     const std::string dir = maps_dir();
     std::vector<std::string> files = tbmap::list(dir);
     if (files.empty()) return;
-    // levels that came from a host (<id>-<16 hex digits>.tbmap, cd_session_pack) after this machine's own: of two with
-    // one id, its own is the one kept
-    auto from_host = [](const std::string& path) {
-        const size_t n = path.size();
-        if (n < 23 || path.compare(n - 6, 6, ".tbmap") || path[n - 23] != '-') return false;
-        for (size_t i = n - 22; i < n - 6; i++)
-            if (!isxdigit((unsigned char)path[i])) return false;
-        return true;
-    };
+    // levels that came from a host after this machine's own: of two with one id, its own is the one kept
     std::stable_partition(files.begin(), files.end(), [&](const std::string& f) { return !from_host(f); });
     if (!strcmp(game_code(), "SCES-01923")) {   // its address of the game's DAT index is not known yet (region_sces01923.inc)
         plog("cd: custom levels are not supported on this disc yet: %zu left out\n", files.size());
@@ -832,6 +836,13 @@ static void cd_packs() {
         else tbmap::parse(bytes, path, p.map, err);
         for (const Pack& q : s_packs)
             if (err.empty() && q.map.id == p.map.id) err = "the same id as " + q.map.file;
+        if (!err.empty() && from_host(path) && !bytes.empty()) {
+            // a host's copy that can't be used (its id is one of this machine's own levels, or an older copy of the
+            // same level): it would only be left out at every start, so it goes; the host sends it again if needed
+            plog("cd: custom level %s removed: a copy from a host, left out (%s)\n", path.c_str(), err.c_str());
+            file_delete(path);
+            continue;
+        }
         if (!err.empty()) { plog("cd: custom level %s left out: %s\n", path.c_str(), err.c_str()); continue; }
         pack_build(p);
         p.lba = lba;
@@ -1053,6 +1064,13 @@ void cd_session_pack(u64 hash, std::vector<u8>&& got, bool end) {
             if (!saved || !file_move(part, p.map.file, MOVE_DURABLE)) {
                 file_delete(part);
                 plog("cd: the host's custom level could not be kept in %s (it is used for this session)\n", dir.c_str());
+            } else {   // the copies of an older version of that level from a host go: maps/ keeps one copy an id
+                const std::string mine = p.map.id + tail;
+                for (const std::string& f : list_files(dir, ".tbmap"))
+                    if (f != mine && f.size() == mine.size() && !f.compare(0, p.map.id.size() + 1, p.map.id + "-") && from_host(f)) {
+                        file_delete(dir + PATH_SEP + f);
+                        plog("cd: %s removed: an older copy of the host's level\n", f.c_str());
+                    }
             }
             u32 lba = s_pack_lba;
             for (const Pack& q : s_packs) lba = std::max(lba, q.lba + q.sectors);
