@@ -56,7 +56,7 @@
 #define AI_SSE2 1
 #if defined(__x86_64__) || defined(_M_X64) // AVX2 + FMA too, used when the CPU has them (cpu_avx2)
 #include <immintrin.h>
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER) // MSVC and clang-cl
 #include <intrin.h>
 #endif
 #define AI_AVX2 1
@@ -209,7 +209,7 @@ inline void conv_px(const float* src, size_t row, int cin, const float* w, int c
 
 // the CPU and the OS (YMM registers saved) can run AVX2 and FMA
 bool cpu_avx2() {
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER) // also clang-cl: __builtin_cpu_supports needs compiler-rt, not in the MSVC runtime
     int r[4];
     __cpuid(r, 0);
     if (r[0] < 7) return false;

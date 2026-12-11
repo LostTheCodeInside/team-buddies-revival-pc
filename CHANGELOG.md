@@ -28,6 +28,7 @@
 - Online: chat in the waiting room and in battle (PROTO 26).
 - New battle menu (START or MENU), usable with the mouse; online it holds this PC's music and effects volume.
 - Custom levels: their own battle music (music.mp3 in the .tbmap, decoded with dr_mp3).
+- tools/build_clangcl.sh builds the Windows programs on Linux (clang-cl, xwin), for testing; releases stay MSVC.
 - Linux: a package with no game in it; drag your .cue onto the launcher to build the game from your disc.
 - Online: each player's nickname over the buddy they steer.
 - Modern HUD: build boxes at the top right pick what your team builds and turn free build on or off.

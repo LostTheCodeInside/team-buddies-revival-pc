@@ -928,9 +928,10 @@ static double s_aratio = 1.0; // the voice plays this much faster (platform_audi
 static std::atomic<bool> s_audio_reset{false};
 
 struct AudioEngineCallback : IXAudio2EngineCallback {
-    void STDMETHODCALLTYPE OnProcessingPassStart() override {}
-    void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
-    void STDMETHODCALLTYPE OnCriticalError(HRESULT) override { s_audio_reset = true; } // XAudio2 thread: flag only
+    // declared as the SDK declares them (STDMETHOD_ adds __declspec(nothrow), which clang wants on overrides too)
+    STDMETHOD_(void, OnProcessingPassStart)() override {}
+    STDMETHOD_(void, OnProcessingPassEnd)() override {}
+    STDMETHOD_(void, OnCriticalError)(HRESULT) override { s_audio_reset = true; } // XAudio2 thread: flag only
 };
 static AudioEngineCallback s_audio_cb;
 

@@ -19,6 +19,24 @@ Set `DISC=path\to\game.cue` to use another location for the disc image, `GEN` fo
 (`TeamBuddiesLauncher.exe`, `TeamBuddies.exe`, `SDL3.dll`). `build.bat sdl` makes `build\TeamBuddiesSDL.exe`,
 a test build of the Linux code paths (SDL3 platform layer, Vulkan renderer) on Windows; it is not shipped.
 
+**Windows programs built on Linux (clang-cl), for testing:** `tools/build_clangcl.sh` builds the same Windows
+game and launcher on Linux, with the same sources and switches as `build.bat`, using LLVM's `clang-cl`,
+`lld-link` and `llvm-rc` (an official LLVM release) against the MSVC CRT and the Windows SDK as
+[xwin](https://github.com/Jake-Shadle/xwin) lays them out (`xwin --accept-license splat --output <dir>`; this
+downloads Microsoft's packages, under Microsoft's licence). Releases are still built with MSVC; this build is for
+contributors without Windows and as a second compiler's check of the code.
+
+```
+tools/build_clangcl.sh            # recompile from "../Team Buddies.cue" and build everything
+tools/build_clangcl.sh runtime    # rebuild only the runtime (and the launcher)
+tools/build_clangcl.sh launcher   # rebuild only the launcher
+```
+
+`LLVM` (the LLVM release folder, default `~/toolchains/LLVM-23.1.3-Linux-X64`), `XWIN` (xwin's output, default
+`~/toolchains/xwin`), `OUT` (default `build-clangcl/`), `DISC`, `GEN`, `RECOMP_FLAGS`, `SEEDS`, `GAME`, `JOBS` and
+`CXX` (the host compiler for the recompiler) can be set. It adds `-fwrapv` and `-ffp-contract=off` to build.bat's
+switches, so the game runs the same as the MSVC build and plays online with it.
+
 **Linux:** GCC or Clang (C++17) and SDL 3.4 (`pkg-config sdl3`, or `SDL3_DIR` = its install prefix, whose
 `libSDL3.so.0` is then copied next to the game). The window, sound, controllers and the Vulkan renderer (SDL
 GPU) come from SDL3. The launcher (`TeamBuddiesLauncher`) draws with SDL3 too; it opens the system's libcurl
