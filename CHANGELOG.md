@@ -51,6 +51,7 @@
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.
 - Modern HUD: no more one-frame jumps of the HUD to its 4:3 places.
+- Windows: clicks in a window on top of the game no longer reach the game (they could open the battle menu).
 
 ## 0.11.0 - 2026-12-08
 
