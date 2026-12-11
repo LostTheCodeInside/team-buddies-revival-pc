@@ -24,6 +24,7 @@
 - Online: after a battle the launcher shows the room again, and the host starts the next battle from there.
 - Online: the other players see the host's battle as it is picked (PROTO 25).
 - Editor page in the launcher: downloads the signed level editor, runs it in the browser, Edit on custom levels.
+- Online on the European disc: each player sees the game's text in their own language (pixel font).
 
 ### Changed
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.
