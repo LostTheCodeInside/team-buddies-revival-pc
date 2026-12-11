@@ -27,6 +27,7 @@
 - Online on the European disc: each player sees the game's text in their own language (pixel font).
 - Online: chat in the waiting room and in battle (PROTO 26).
 - New battle menu (START or MENU), usable with the mouse; online it holds this PC's music and effects volume.
+- Custom levels: their own battle music (music.mp3 in the .tbmap, decoded with dr_mp3).
 
 ### Changed
 - A new install opens in 16:9 with a 1600 × 900 window; existing settings stay as they are.

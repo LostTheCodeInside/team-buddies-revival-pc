@@ -10,6 +10,7 @@
 //   level.bind      the level: the BIND of a BUDDIES.DAT level entry (TIM, TIM.BND, MDL.BND, PLD, PND, CL2, PTH),
 //   or level/       the same files one by one, put together in that order (by their extensions).
 //   textures/       <hash>.png: pictures drawn in place of the game's texels while the level is picked (texpack.h).
+//   music.mp3       the level's own battle music, played in place of the game's track (cdrom.cpp, mp3.h).
 // id: a-z 0-9 . - _, no dot first or last, not a Windows device name (con, nul, com1...): it names the file in maps/.
 // Any other file is kept for later formats and the launcher (preview.png ...) and ignored here.
 // No code from a package ever runs: it is data the game reads as one of its own levels.
@@ -57,6 +58,7 @@ struct Map {
     std::vector<u32> loading;  // format 2: loading.png's pixels (RGBA8), loading_w x loading_h; empty none
     int loading_w = 0, loading_h = 0;
     int music = -1;            // format 2: the battle music, one of the game's 8 tracks (TEAMBUDG.XA's channels); -1 the base map's
+    std::vector<u8> song;      // music.mp3: the level's own battle music, in place of the track above; empty none
     std::vector<u8> level;     // the BIND
     std::vector<std::pair<u64, std::vector<u8>>> textures;   // textures/<16 hex digits>.png: texture pictures (texpack.h)
     u64 hash = 0;              // FNV-1a of the whole .tbmap file: the same package on every machine
