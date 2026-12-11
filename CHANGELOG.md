@@ -54,6 +54,7 @@
 - Modern HUD: no more one-frame jumps of the HUD to its 4:3 places.
 - Windows: clicks in a window on top of the game no longer reach the game (they could open the battle menu).
 - Launcher: the mouse's side-button line on Play and the referee hint in the waiting room are no longer cut off.
+- Online: players far from the match server (ping over ~185 ms) are no longer dropped ~20 s into a battle.
 
 ## 0.11.0 - 2026-12-08
 

@@ -239,6 +239,9 @@ const int REF_PLAYERS = 6;
 const int REF_INPUT = 6;         // bytes of one input
 const int REF_IN_MAX = 8;        // inputs in one REF_IN (the newest and the ones before it)
 const int REF_FRAMES_MAX = 12;   // decided frames in one REF_FRAME
+// A game keeps the decided frames [need, need + REF_CLIENT_HOLD) it is sent and drops the rest (all versions so far).
+// Not on the wire: a limit for the server, which sends at most REF_WIN (tbmatch.cpp) frames past a game's need.
+const uint32_t REF_CLIENT_HOLD = 64;
 const int REF_REPEAT = 15;       // ticks a missing input is replaced by the last one before the player is idle
 const uint32_t REF_TICK_US = 16683;
 enum RefType : uint8_t { REF_OPEN = 1, REF_OK, REF_IN, REF_FRAME, REF_BYE };
