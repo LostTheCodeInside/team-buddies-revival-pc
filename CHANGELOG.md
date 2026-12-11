@@ -41,6 +41,7 @@
 - Online: the host can turn the server's input referee off (online_referee); it stays on by default.
 - Online: START pauses only your own screen; the battle goes on for the others (PROTO 27).
 - Keyboard and mouse: Modern controls (WASD + mouse) by default; Classic preset in the launcher.
+- Editor page: a new map from a game map or an empty one, progress with Cancel, Edit on each custom map.
 
 ### Fixed
 - The R1 target ring stays on its unit with a HUD size below 100%.
