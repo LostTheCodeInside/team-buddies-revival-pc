@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Online: the launcher says when players are waiting on another version or disc, so Quick Match can't find them.
+
 ### Changed
 - Editor page: runs level editor v0.1.5 or newer, opened with a key good once (no token in the address).
 - Maps folder: one copy of a host's level an id; a package whose id another one has shows as left out.

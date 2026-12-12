@@ -16,6 +16,9 @@ struct OnlineList {
     OnlineState state = ONL_OFF;
     int total = 0;                 // listed rooms this game could join (more than rooms: not all fit in one answer)
     std::vector<OnlineRoom> rooms; // the fullest first
+    // players waiting in open rooms this game can't join (the server's OTHERS; older servers don't say: all 0):
+    // another version (same disc), another disc image or custom levels (same version), or both differ
+    int other_build = 0, other_disc = 0, other_both = 0;
 };
 
 // server: match_server of teambuddies.ini (host name or IPv4, optionally :port); build and disc: the game's own
@@ -24,6 +27,7 @@ struct OnlineList {
 void online_list_start(const std::string& server, uint64_t build, uint64_t disc, void (*on_change)());
 void online_list_stop();
 OnlineList online_list(); // a copy, any time
+void online_list_feed(const OnlineList& l); // test harness: a list as if the server sent it (no thread, no socket)
 
 // The waiting room of a game the ONLINE page started in the background (--background --control PORT, the game's
 // runtime/launcher_link.cpp): its state as the game sends it, and the launcher's commands back. Window thread only.

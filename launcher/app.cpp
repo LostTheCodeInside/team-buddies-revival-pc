@@ -1790,10 +1790,12 @@ static bool online_ids(uint64_t& build, uint64_t& disc) {
     return false;
 }
 
-// the list runs while the page is up and the game is not
+// the list runs while the page is up and the game is not, and in a Quick Match waiting room (others_note)
 static void online_tick() {
-    const bool want = s_page == 3 && !s_game && s_disc.state == 1;
-    plat::text_input(s_page == 3 && !s_game);
+    const RoomView& v = s_rv;
+    const bool quick_wait = s_room && v.quick && !v.between && !v.playing && (v.stage == 1 || v.stage == 4);
+    const bool want = s_page == 3 && s_disc.state == 1 && (s_room ? quick_wait : !s_game);
+    if (!s_room) plat::text_input(s_page == 3 && !s_game);
     uint64_t build = 0, disc = 0;
     if (want && !s_list_on && online_ids(build, disc)) {
         online_list_start(g_settings.match_server, build, disc, online_changed);
@@ -1802,6 +1804,39 @@ static void online_tick() {
         online_list_stop();
         s_list_on = false;
     }
+}
+
+// Why Quick Match and the list find nobody: players wait in open rooms this game can't join (the server's OTHERS
+// counts; an older server sends none). Another version: the update check tells who is behind, when it ran.
+static std::wstring others_note(const OnlineList& L) {
+    const auto who = [](int n) {
+        return n == 1 ? std::wstring(L"1 player here is") : std::to_wstring(n) + L" players here are";
+    };
+    if (L.state != ONL_OK) return L"";
+    if (L.other_build > 0) {
+        if (s_update == UPD_AVAILABLE)
+            return who(L.other_build) + L" on another version, and a newer one is out: update to play with them.";
+        if (s_update == UPD_LATEST)
+            return who(L.other_build) + L" on an older version: they need to update to play with you.";
+        return who(L.other_build) + L" on another version of the game: only the same version can play together.";
+    }
+    if (L.other_disc > 0)
+        return who(L.other_disc) +
+               L" using another disc image or other custom maps: you need the same ones to play together.";
+    if (L.other_both > 0 && s_update == UPD_AVAILABLE)
+        return who(L.other_both) +
+               L" on another version or the other region's disc (USA / Europe). A newer version is out: update first.";
+    if (L.other_both > 0)
+        return who(L.other_both) +
+               L" using the other region's disc (USA / Europe) or another version: you can't play together.";
+    return L"";
+}
+static void others_banner(const std::wstring& note, Rc r) {
+    using namespace ui;
+    fill(r, col::secondary_container, 12);
+    icon(ic::info, {r.x + 12, r.y + (r.h - 24) / 2, 24, 24}, col::on_secondary_container);
+    const float w = r.w - 60, h = std::min(r.h, text_height(note, F_BODY_SMALL, w));
+    text(note, {r.x + 48, r.y + (r.h - h) / 2, w, h + 1}, F_BODY_SMALL, col::on_secondary_container, A_LEFT, true);
 }
 
 // the waiting room of the game started in the background: the game sends its state (launcher_link.cpp), the page
@@ -1825,6 +1860,7 @@ static void room_ended() {
 
 static void room_tick() {
     if (!s_room) return;
+    online_tick();
     if (!room_link_poll(s_rv)) {
         if (room_chat_new()) plat::redraw(); // a chat line came on its own
         return;
@@ -2340,7 +2376,12 @@ static void page_room() {
     }
     const int seats = std::clamp(v.slots, 2, 6);
     const float sw = (rc.w - 48 - (seats - 1) * 10) / seats;
+    // alone in a Quick Match: why nobody comes, over the empty seats (players on another version or disc)
+    const bool alone = v.quick && !v.between && v.count <= 1 && (v.stage == 1 || v.stage == 4);
+    const std::wstring note = alone ? others_note(online_list()) : L"";
+    if (!note.empty()) others_banner(note, {rc.x + 24 + sw + 10, rc.y + 130, rc.w - 48 - sw - 10, 64});
     for (int k = 0; k < seats && !v.solo && !v.between; k++) {
+        if (k > 0 && !note.empty()) break;
         Rc s = {rc.x + 24 + k * (sw + 10), rc.y + 130, sw, 64};
         const int st = v.slot[k];
         fill(s, st ? col::surface_high : col::surface_low, 12);
@@ -2504,8 +2545,14 @@ static void page_online() {
     else status = std::to_wstring(L.total) + (L.total == 1 ? L" open room" : L" open rooms") +
                   L" for your disc. Join one:";
     text(status, {lc.x + 20, lc.y + 38, lc.w - 40, 20}, F_BODY_SMALL, col::on_surface_variant);
+    float top = lc.y + 66;
+    const std::wstring note = server && !s_game ? others_note(L) : L"";
+    if (!note.empty()) {
+        others_banner(note, {lc.x + 20, top, lc.w - 40, 48});
+        top += 60;
+    }
     if (L.state == ONL_OK) {
-        const float rh = 44, top = lc.y + 66;
+        const float rh = 44;
         const int cols = 2, fit = std::max(0, (int)((lc.b() - 12 - top) / rh)) * cols;
         const float colw = (lc.w - 40 - 12) / cols;
         for (int k = 0; k < (int)L.rooms.size() && k < fit && k < 12; k++) {
@@ -3652,6 +3699,55 @@ void app_shots(const std::wstring& dir) { // dir ends in the separator
         ui::snapshot(dir + L"launcher_online_room.png", draw, 2);
         s_room = false;
         s_rv = RoomView();
+    }
+    { // players the server says this game can't meet (OTHERS): the list's note, then alone in a Quick Match
+        const int update = s_update;
+        const std::wstring tag = s_update_tag;
+        s_update_tag = L"0.13.0";
+        OnlineList l;
+        l.state = ONL_OK;
+        struct N { const wchar_t* name; int build, disc, both, upd; } notes[] = {
+            {L"version", 2, 0, 0, UPD_IDLE}, {L"version_newer", 1, 0, 0, UPD_AVAILABLE},
+            {L"version_older", 3, 0, 0, UPD_LATEST},
+            {L"disc", 0, 1, 0, UPD_IDLE}, {L"region", 0, 0, 2, UPD_IDLE}, {L"region_newer", 0, 0, 2, UPD_AVAILABLE}};
+        s_page = 3;
+        for (const N& n : notes) {
+            l.other_build = n.build;
+            l.other_disc = n.disc;
+            l.other_both = n.both;
+            s_update = n.upd;
+            online_list_feed(l);
+            s_list_on = true; // the page leaves the fed list alone
+            ui::snapshot(dir + L"launcher_online_others_" + n.name + L".png", draw, 2);
+        }
+        l.total = 1;
+        l.rooms.push_back({"KQ7RM", 2});
+        l.other_build = 2;
+        l.other_disc = l.other_both = 0;
+        s_update = UPD_IDLE;
+        online_list_feed(l);
+        ui::snapshot(dir + L"launcher_online_others_rooms.png", draw, 2);
+        s_room = true;
+        s_rv = RoomView();
+        s_rv.heard = true;
+        s_rv.stage = 4;
+        s_rv.host = true;
+        s_rv.quick = true;
+        s_rv.code = "TW4HB";
+        s_rv.count = 1;
+        s_rv.slots = 6;
+        s_rv.slot[0] = 2;
+        ui::snapshot(dir + L"launcher_online_quick_others.png", draw, 2);
+        l = OnlineList();
+        l.state = ONL_OK;
+        online_list_feed(l);
+        ui::snapshot(dir + L"launcher_online_quick_alone.png", draw, 2);
+        online_list_stop();
+        s_list_on = false;
+        s_room = false;
+        s_rv = RoomView();
+        s_update = update;
+        s_update_tag = tag;
     }
     { // the solo room and the map picker, with the battles as the game sends them
         room_battles_feed("TBMAPS 1 0:0/2,1/2;6:0/4,1/4;8:0/4,1/4;11:0/4,1/4;17:0/4,1/4;21:0/3,1/3;25:0/4,1/4;31:0/4,1/4;"

@@ -26,7 +26,10 @@
 //   RELAY_DATA c<->s 24 + payload (0..1200): room, from slot, to slot, seq, MAC, payload.
 //   LIST       c->s 38   build + disc: the listed rooms this game could join. Answered with ROOMS.
 //   ROOMS      s->c 97   up to 12 listed rooms (code, players), the fullest first, and how many there are.
+//   OTHERS     s->c 17   right after ROOMS: players in open public rooms of another build and/or disc, which this
+//                        game can't join (so it can say why Quick Match finds nobody). Older games ignore it.
 //   LIST/ROOMS and FIND mode PUBLIC came later at the same VERSION: an older server drops them (no reply).
+//   OTHERS came later still: an older server never sends it.
 //
 // TICKET, COOKIE, MEMBER KEY
 //   ticket: random nonzero u64 the game picks per search. Every server reply echoes it; ignore
@@ -92,6 +95,7 @@ enum Type : uint8_t {
     T_RELAY_DATA,
     T_LIST,
     T_ROOMS,
+    T_OTHERS,
 };
 
 enum Mode : uint8_t { MODE_QUICK = 1, MODE_CREATE, MODE_JOIN, MODE_PUBLIC };
@@ -226,6 +230,13 @@ struct Rooms {
     uint8_t count;     // entries used in r
     ListedRoom r[LIST_ROOMS];
 };
+struct Others {        // players waiting in open public rooms (as ROOMS counts them) this game can't join, 255 at most
+    Header h;
+    uint64_t ticket;
+    uint8_t build;     // another game build, the same disc: another version of the game
+    uint8_t disc;      // the same build, another disc: another disc image or other custom levels
+    uint8_t both;      // build and disc differ: the other region's disc (USA / Europe), or another version
+};
 
 // ---------------------------------------------------------------- input referee
 // A battle may ask the server to be its input referee. The messages below are the payload of RELAY_DATA sent to, or
@@ -311,9 +322,10 @@ static_assert(sizeof(RelayOk) == 27, "wire size");
 static_assert(sizeof(RelayData) == 24, "wire size");
 static_assert(sizeof(List) == 38, "wire size");
 static_assert(sizeof(Rooms) == 97, "wire size");
+static_assert(sizeof(Others) == 17, "wire size");
 // ROOM answers HEARTBEAT and goes only to addresses that passed the cookie check
 static_assert(sizeof(Joined) <= 3 * sizeof(Find) && sizeof(Room) <= 3 * sizeof(Heartbeat), "amplification");
-static_assert(sizeof(Rooms) <= 3 * sizeof(List), "amplification");
+static_assert(sizeof(Rooms) + sizeof(Others) <= 3 * sizeof(List), "amplification"); // both answer one LIST
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "tbmatch wire structs assume a little-endian host"
 #endif

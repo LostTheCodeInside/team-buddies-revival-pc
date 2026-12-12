@@ -488,8 +488,9 @@ void on_find(const uint8_t* buf, const Endpoint& from, uint64_t t) {
     room_changed(*r, t);
 }
 
-// LIST: the open public rooms of this build + disc, the fullest (then the oldest) first, at most LIST_ROOMS of them.
-// Only after the cookie check; ROOMS (97 B) is under 3x the request (38 B).
+// LIST: the open public rooms of this build + disc, the fullest (then the oldest) first, at most LIST_ROOMS of them,
+// then OTHERS: the players waiting in open public rooms of another build and/or disc (why nobody comes).
+// Only after the cookie check; ROOMS + OTHERS (97 + 17 B) are at most 3x the request (38 B).
 void on_list(const uint8_t* buf, const Endpoint& from, uint64_t t) {
     List l;
     memcpy(&l, buf, sizeof l);
@@ -502,12 +503,16 @@ void on_list(const uint8_t* buf, const Endpoint& from, uint64_t t) {
     };
     const RoomS* best[LIST_ROOMS];
     int nb = 0;
-    unsigned total = 0;
+    unsigned total = 0, other_build = 0, other_disc = 0, other_both = 0; // players
     for (const auto& kv : g_rooms) {
         const RoomS& c = kv.second;
         const int n = c.count();
-        if (!c.is_public || c.state != ROOM_LOBBY || c.build != l.build || c.disc != l.disc) continue;
-        if (n < 1 || n >= QUICK_SLOTS) continue;
+        if (!c.is_public || c.state != ROOM_LOBBY || n < 1 || n >= QUICK_SLOTS) continue;
+        const bool same_build = c.build == l.build, same_disc = c.disc == l.disc;
+        if (!same_build || !same_disc) {
+            (same_disc ? other_build : same_build ? other_disc : other_both) += (unsigned)n;
+            continue;
+        }
         total++;
         int i = nb;
         if (nb < LIST_ROOMS) nb++;
@@ -527,6 +532,13 @@ void on_list(const uint8_t* buf, const Endpoint& from, uint64_t t) {
         out.r[i].players = (uint8_t)best[i]->count();
     }
     send_pkt(out, from);
+    Others o; // older games drop it (unknown type)
+    init(o, T_OTHERS);
+    o.ticket = l.ticket;
+    o.build = (uint8_t)std::min(other_build, 255u);
+    o.disc = (uint8_t)std::min(other_disc, 255u);
+    o.both = (uint8_t)std::min(other_both, 255u);
+    send_pkt(o, from);
     g_st.lists++;
 }
 

@@ -1,6 +1,7 @@
 // online.cpp - the listed rooms of the matchmaking server for the launcher's ONLINE page (online.h). The same
 // exchange as the game's room list (runtime/netplay.cpp, list_ask): LIST with the game's build and disc, a COOKIE
-// answer means the same LIST again with it, ROOMS is the answer. A server that never answers is said so after 5 s.
+// answer means the same LIST again with it, ROOMS is the answer (a newer server adds OTHERS: the players it can't
+// meet). A server that never answers is said so after 5 s.
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -111,6 +112,12 @@ void ask(Job& job, SOCKET sk, const sockaddr_in& to, uint64_t build, uint64_t di
             q.cookie = r.cookie;
             heard = true;
             OnlineList l;
+            {
+                std::lock_guard<std::mutex> lk(job.m); // OTHERS follows: keep the last one meanwhile (no flicker)
+                l.other_build = job.info.other_build;
+                l.other_disc = job.info.other_disc;
+                l.other_both = job.info.other_both;
+            }
             l.total = r.total;
             for (int k = 0; k < r.count && k < tbm::LIST_ROOMS; k++) {
                 OnlineRoom room;
@@ -122,6 +129,19 @@ void ask(Job& job, SOCKET sk, const sockaddr_in& to, uint64_t build, uint64_t di
                 if (room.code.find('?') == std::string::npos) l.rooms.push_back(room);
             }
             set(job, ONL_OK, &l);
+        } else if (h.type == tbm::T_OTHERS && n == (int)sizeof(tbm::Others) && heard) {
+            tbm::Others o;
+            memcpy(&o, buf, sizeof o);
+            bool changed;
+            {
+                std::lock_guard<std::mutex> lk(job.m);
+                changed = job.info.other_build != o.build || job.info.other_disc != o.disc ||
+                          job.info.other_both != o.both;
+                job.info.other_build = o.build;
+                job.info.other_disc = o.disc;
+                job.info.other_both = o.both;
+            }
+            if (changed && job.on_change && !job.stop) job.on_change();
         }
     }
 }
@@ -172,6 +192,12 @@ void online_list_stop() {
     if (!s_job) return;
     s_job->stop = true;
     s_job.reset();
+}
+
+void online_list_feed(const OnlineList& l) {
+    online_list_stop();
+    s_job = std::make_shared<Job>();
+    s_job->info = l;
 }
 
 OnlineList online_list() {
