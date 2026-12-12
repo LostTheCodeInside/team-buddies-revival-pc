@@ -76,8 +76,12 @@ without the story: `tb_tbmap.py --new`; their pictures are the editor's ground p
    crates and loading picture. Changes to any other level, or from a page of a map opened before, are refused. Opening
    another map stops the server and starts again from step 3; it stops with the launcher, or with Stop. It answers
    only this machine's page: the `Host` header must be `127.0.0.1` or `localhost` at its port, and each request carries
-   a token the launcher makes at every start (`TB_EDITOR_TOKEN`), given once in the address it opens (`?token=`) and
-   then kept by the browser in an HttpOnly, SameSite=Strict cookie.
+   a token the launcher makes at every start (`TB_EDITOR_TOKEN`), kept by the browser in an HttpOnly, SameSite=Strict
+   cookie and never in an address. The address the launcher opens has a key instead (`?key=`), good once: the
+   launcher adds a new one to `leveleditor/keys.txt` (`TB_EDITOR_KEYS_FILE`) each time it opens the page and the
+   server swaps it for the cookie, so the address in the browser's history opens nothing. The launcher runs editor
+   v0.1.5 or newer (`kEditorMin`), which checks that the level a request changes is the open map, one of the game's,
+   and that its edit is its own folder inside the data folder; an older one is replaced before a map opens.
 
 The editor knows the European disc's numbering: the page asks for SCES-02986. `TB_EDITOR_TEST=new:<map>|<file.tbmap>`
 runs New map on a BATTLE SELECT map (0-45) or Edit on a package at start for tests (the address goes to
@@ -127,8 +131,13 @@ The host picks a custom level in the launcher's waiting room (its Death Match, C
 levels after the game's maps). Before the start, every player that lacks it (same file, by its hash) gets it from the
 host (`P_PACKNEED` / `P_PACK`, chunks of 1 KB, through the server's relay when needed; the waiting room shows "Getting
 the host's map: N%") and keeps it in its `maps` folder as `<id>-<hash>.tbmap` (16 hex digits), so it never replaces a
-level of its own with that id; the file is written as `<name>.part` first and renamed once all of it is on disk. Of two
-levels with one id, the player's own is used. Start waits until everyone has it. During the session
+level of its own with that id; the file is written as `<name>.part` first and renamed once all of it is on disk. A
+file counts as a host's copy only when the 16 digits are lower case and are the hash of its bytes: a level of the
+player's own that merely has such a name is never touched. Of two levels with one id the first is used: the player's
+own (in the order of their file names' bytes, on every system), then the host copies, the newest file first; the
+launcher's Maps page shows the other as left out. `maps/` keeps one host copy an id: when one is saved the other
+copies of that id from a host are deleted, except one the game has loaded, which goes at the next start, where a host
+copy whose id is taken is deleted. A package that cannot be parsed is left out and kept. Start waits until everyone has it. During the session
 BATTLE SELECT offers that level alone, at file 48 and at the same sectors on every machine, so every game computes
 the same (`cd_session_pack`); after the session each machine has all its own levels again.
 

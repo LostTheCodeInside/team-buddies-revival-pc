@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Editor page: runs level editor v0.1.5 or newer, opened with a key good once (no token in the address).
+- Maps folder: one copy of a host's level an id; a package whose id another one has shows as left out.
+- Custom levels are listed in the order of their file names on every system (Windows too).
+
+### Fixed
+- Custom levels: the crate zones' copy of LEVELS.BIN is checked for room before it is made.
+
 ## 0.12.0 - 2026-12-11
 
 ### Added
