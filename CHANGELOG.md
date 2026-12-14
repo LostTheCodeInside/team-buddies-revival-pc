@@ -11,6 +11,7 @@
 - Custom levels are listed in the order of their file names on every system (Windows too).
 
 ### Fixed
+- Editor page: on Linux and Mac the file with the page's keys is readable by you alone from the start.
 - Custom levels: the crate zones' copy of LEVELS.BIN is checked for room before it is made.
 
 ## 0.12.0 - 2026-12-11

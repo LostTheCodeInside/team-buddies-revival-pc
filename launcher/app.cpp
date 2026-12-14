@@ -25,8 +25,10 @@
 #include <random>
 #include <thread>
 #include <cstring>
+#include <cerrno>
 #include <cstdint>
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -2925,11 +2927,27 @@ static std::wstring ed_log_tail(const std::wstring& log, float* share = nullptr)
 static bool s_ed_ready; // prepare.py done in this run of the launcher: opening a map needs only the map
 static bool s_ed_test; // test harness (TB_EDITOR_TEST): the address goes to the update log, not to a browser
 static std::string ed_new_token();
+// the keys file, opened to add a key. fresh: a new, empty file. POSIX: the old one (or a link in its place) is removed
+// and a new one made 0600, so nothing that had the old file open sees a new key; it is set to 0600 again before any
+// key goes in and never opened through a link. Windows: the folder's own rights
+static FILE* ed_keys_open(bool fresh) {
+#ifdef _WIN32
+    return plat::open_file(ed_keys_file(), fresh ? "wb" : "ab");
+#else
+    const std::string path = plat::to_utf8(ed_keys_file());
+    if (fresh && unlink(path.c_str()) != 0 && errno != ENOENT) return nullptr;
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | (fresh ? O_EXCL : O_APPEND), 0600);
+    if (fd < 0) return nullptr;
+    FILE* f = fchmod(fd, 0600) == 0 ? fdopen(fd, fresh ? "wb" : "ab") : nullptr;
+    if (!f) close(fd);
+    return f;
+#endif
+}
 static void ed_open_browser() {
     // a new key, good once, in the address (not the token): the server swaps it for its cookie, so the address left
     // in the browser's history opens nothing
     const std::string key = ed_new_token();
-    FILE* f = plat::open_file(ed_keys_file(), "ab");
+    FILE* f = ed_keys_open(false);
     const bool ok = f && fputs((key + "\n").c_str(), f) >= 0;
     if (f && fclose(f) != 0) { snack(L"Couldn't write the editor's key"); return; }
     if (!ok) { snack(L"Couldn't write the editor's key"); return; }
@@ -2955,10 +2973,9 @@ static void ed_start_server() {
     s_ed = ED_STARTING;
     s_ed_since = plat::ticks_ms();
     s_ed_token = ed_new_token();
-    if (FILE* f = plat::open_file(ed_keys_file(), "wb")) fclose(f);   // empty: an earlier server's keys open nothing
-#ifndef _WIN32
-    chmod(plat::to_utf8(ed_keys_file()).c_str(), 0600);
-#endif
+    // empty: an earlier server's keys open nothing; no keys file, no page
+    FILE* kf = ed_keys_open(true);
+    if (!kf || fclose(kf) != 0) { ed_fail(L"couldn't write the editor's key file"); return; }
     s_ed_server = plat::bg_start(ed_python(), ed_root(), {plat::to_utf8(ed_tool(L"editor_server.py")), std::to_string(s_ed_port)},
                                  {"TB_EDITOR_DATA=" + plat::to_utf8(ed_data()), "TB_PORT_MAPS=" + plat::to_utf8(maps_dir()),
                                   "TB_EDITOR_WORK=" + plat::to_utf8(ed_work()), "TB_EDIT_LEVEL=" + s_ed_entry,
