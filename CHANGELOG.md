@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 - 2026-12-14
 
 ### Added
 - Online: the launcher says when players are waiting on another version or disc, so Quick Match can't find them.
